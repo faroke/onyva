@@ -483,6 +483,13 @@ function showDropOnMap(itinerary: Itinerary, from: Place) {
   void openTripMap(itinerary, { from, to }, { from: from.place, to: drops.to, time: itinerary.startTime, directOnly: false })
 }
 
+function walkCard(walk: Itinerary) {
+  const start = state.moment === NOW ? 'maintenant' : `à ${time(walk.startTime)}`
+  return h('button', { type: 'button', class: 'row card', onclick: () => showOnMap(walk) },
+    h('strong', {}, `À pied, ${duration(walk.duration)}`),
+    h('span', {}, `Arrivée ${time(walk.endTime)} en partant ${start}. Voir sur la carte`))
+}
+
 function timeline(itineraries: Itinerary[], trip: Trip) {
   const today = dayKey(Date.now())
   const others = assignOthers(itineraries)
@@ -553,8 +560,8 @@ function resultsView(trip: Trip) {
   const itineraries = simplify(results.itineraries)
   return [
     ...top,
+    !results.offline && results.walk && walkCard(results.walk),
     moreButton('earlier', 'Voir les départs plus tôt'),
-    !results.offline && results.walk && h('p', { class: 'note' }, `À pied, compte ${duration(results.walk)}.`),
     ...timeline(itineraries, trip),
     !itineraries.length && h('p', { class: 'empty' }, state.directOnly
       ? 'Aucun trajet direct sur cette période. Retire le filtre « Direct » ou regarde plus tard.'

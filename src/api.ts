@@ -10,6 +10,7 @@ const WINDOW_SECONDS = 2 * 3600
 const SHAPES_WINDOW_SECONDS = 15 * 60
 const SHAPES_TIMEOUT_MS = 4000
 const MAX_ALTERNATIVES = 10
+const MAX_WALK_SECONDS = 3600
 const DEPARTURES_WINDOW_SECONDS = 30 * 60
 const FEWEST_DEPARTURES = 40
 const DEPARTURES_TIMEOUT_MS = 10_000
@@ -27,7 +28,8 @@ export interface TripQuery {
 
 export interface TripPage {
   itineraries: Itinerary[]
-  walk: number | null
+  /** The whole way on foot, when it is short enough. */
+  walk: Itinerary | null
   earlier: string | null
   later: string | null
 }
@@ -76,14 +78,16 @@ const planTrips = (query: TripQuery, params: Record<string, string>, signal: Abo
 export async function searchTrips(query: TripQuery, signal: AbortSignal, cursor?: string): Promise<TripPage> {
   const plan = await planTrips(query, {
     searchWindow: String(WINDOW_SECONDS),
+    maxDirectTime: String(MAX_WALK_SECONDS),
     numLegAlternatives: String(MAX_ALTERNATIVES),
     // Shapes would make the answer four times heavier: the map asks for them when it opens.
     detailedLegs: 'false',
     ...(cursor && { pageCursor: cursor }),
   }, signal)
+  const walk = plan.direct?.[0]
   return {
     itineraries: plan.itineraries.map(slim).filter((itinerary) => itinerary.legs.some(isRide)),
-    walk: plan.direct?.[0]?.duration ?? null,
+    walk: walk ? slim(walk) : null,
     earlier: plan.previousPageCursor || null,
     later: plan.nextPageCursor || null,
   }
@@ -97,9 +101,9 @@ async function reloadWithShapes({ id }: Itinerary) {
 }
 
 async function searchWithShapes({ startTime }: Itinerary, query: TripQuery) {
-  const params = { searchWindow: String(SHAPES_WINDOW_SECONDS) }
+  const params = { searchWindow: String(SHAPES_WINDOW_SECONDS), maxDirectTime: String(MAX_WALK_SECONDS) }
   const plan = await planTrips({ ...query, time: startTime }, params, AbortSignal.timeout(SHAPES_TIMEOUT_MS))
-  return plan.itineraries.map(slim)
+  return [...plan.itineraries, ...(plan.direct ?? [])].map(slim)
 }
 
 /** The same journey with the shapes the map draws, or as it was when they cannot be found. */

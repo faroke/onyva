@@ -98,13 +98,14 @@ export function closeMap() {
 
 export async function openTripMap(chosen: Itinerary, trip: Trip, query: TripQuery | null) {
   const legs = rides(chosen)
-  const [first, last] = [legs[0]!, legs.at(-1)!]
+  const [first, last] = [legs[0], legs.at(-1)]
   const token = begin()
-  describe(`${time(first.startTime)} → ${time(last.endTime)}`, `${first.from.name} → ${last.to.name}`)
+  if (first && last) describe(`${time(first.startTime)} → ${time(last.endTime)}`, `${first.from.name} → ${last.to.name}`)
+  else describe(`À pied, ${duration(chosen.duration)}`, `${trip.from.name} → ${trip.to.name}`)
   const itinerary = query ? await withShapes(chosen, query) : chosen
   if (token !== opening) return
   const scene = tripScene(itinerary, trip)
-  showSteps([
+  if (first) showSteps([
     { label: 'Tout le trajet', positions: scene.positions },
     ...itinerary.legs.map((leg) => ({
       label: isWalk(leg) ? `À pied ${duration(leg.duration)}` : badge(lineOf(leg)),

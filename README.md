@@ -32,6 +32,7 @@ chaque lundi pour mettre à jour les fiches des lignes.
 ## Règles d'affichage
 
 - Un trajet avec une correspondance de plus n'est montré que s'il fait gagner au moins 5 minutes de trajet ou de marche.
+- Le trajet entièrement à pied s'affiche en tête, avec sa carte, s'il dure moins d'une heure.
 - Sous un trajet, « Aussi possible » liste les autres bus, métros ou trains qui attrapent la même correspondance.
 - Les horaires « Maintenant » se mettent à jour chaque minute tant que l'app est à l'écran.
 - L'état du trafic interroge les quelques gares qui voient passer toutes les lignes (`public/lines/hubs.json`), au plus
