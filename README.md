@@ -41,6 +41,7 @@ chaque lundi pour mettre à jour les fiches des lignes.
   si elle fait gagner 3 minutes sur le trajet sans voiture, et si elle fait mieux que les autres : arrivée plus tôt,
   détour plus court, ou marge qui vaut le temps perdu. Il faut au moins 5 minutes entre la dépose et le départ, car les temps de voiture ignorent les bouchons.
   Le détour est calculé aussi vers l'arrêt de bus voisin, pour ne pas « déposer » sur l'autoroute qui longe la gare.
+- L'app rouvre sur l'écran quitté depuis moins de 2 heures, car le téléphone arrête les apps en arrière-plan.
 - Les infos trafic ne s'affichent que si elles s'appliquent à l'heure du trajet.
 
 ## Conditions de Transitous

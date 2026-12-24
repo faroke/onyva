@@ -11,11 +11,13 @@ import { fetchLines } from './idfm.ts'
 import { closeMap, isMapOpen, openLineMap, openTripMap } from './map-dialog.ts'
 import {
   driverPlaces, favorites, isFavorite, loadLines, loadOffline, loadTraffic, recents, remember, rememberDriver, savedJourneys,
-  saveLines, saveOffline, saveTraffic, toggleFavorite,
+  saveLines, saveOffline, saveSession, saveTraffic, takeSession, toggleFavorite,
 } from './store.ts'
 import { trafficView } from './traffic-view.ts'
 import { fetchTraffic } from './traffic.ts'
 import type { FoundPlace, Itinerary, Line, Place, Trip } from './types.ts'
+
+declare const __BUILD__: string
 
 type Field = 'from' | 'to' | 'driver'
 type Direction = 'earlier' | 'later'
@@ -47,6 +49,8 @@ interface Page {
   map?: boolean
 }
 
+type MapView = { line: Line } | { itinerary: Itinerary, trip: Trip, query: TripQuery | null }
+
 interface State {
   from: Place
   to: Place | null
@@ -59,12 +63,25 @@ interface State {
   directOnly: boolean
   editing: Field | null
   onTraffic: boolean
+  map: MapView | null
   suggestions: FoundPlace[]
   suggestError: boolean
   position: string | null
   results: LiveResults | SavedResults | null
   loading: 'all' | Direction | null
   error: 'position' | 'network' | null
+}
+
+const KEPT = ['from', 'to', 'onDrop', 'driver', 'drops', 'day', 'moment', 'directOnly', 'onTraffic', 'map', 'results'] as const
+
+/** The screen as it was left, because phones stop the apps they keep in the background. */
+interface Session {
+  build: string
+  page: Page | null
+  kept: Pick<State, typeof KEPT[number]>
+  open: string[]
+  scroll: number
+  savedAt: number
 }
 
 class PositionError extends Error {}
@@ -75,6 +92,7 @@ const STALE_MS = 60_000
 const TRAFFIC_STALE_MS = 10 * 60_000
 const TRAFFIC_TOO_OLD_MS = 60 * 60_000
 const DROPS_TIMEOUT_MS = 30_000
+const SESSION_TOO_OLD_MS = 2 * 3600_000
 const DAYS_AHEAD = 14
 const LINES_STALE_MS = 7 * 24 * 3600_000
 const LINE_KINDS = ['RER', 'Métro', 'Train', 'Tram', 'Navette']
@@ -92,7 +110,7 @@ const openCards = new Set<string>()
 
 const state: State = {
   from: HERE, to: null, onDrop: false, driver: null, drops: null, day: dayKey(Date.now()), moment: NOW, directOnly: false,
-  editing: null, onTraffic: false, suggestions: [], suggestError: false, position: null,
+  editing: null, onTraffic: false, map: null, suggestions: [], suggestError: false, position: null,
   results: null, loading: null, error: null,
 }
 let searchRequest: AbortController | null = null
@@ -462,25 +480,34 @@ async function refreshLines() {
   }
 }
 
-function showLine(line: Line) {
-  history.pushState({ ...page(), map: true }, '')
+function openMap(map: MapView) {
+  state.map = map
+  if ('itinerary' in map) {
+    void openTripMap(map.itinerary, map.trip, map.query)
+    return
+  }
   const traffic = loadTraffic()
   const isFresh = traffic && Date.now() - traffic.fetchedAt < TRAFFIC_STALE_MS
-  void openLineMap(line, isFresh ? traffic.lines[line.id] : undefined)
+  void openLineMap(map.line, isFresh ? traffic.lines[map.line.id] : undefined)
 }
+
+function showMap(map: MapView) {
+  history.pushState({ ...page(), map: true }, '')
+  openMap(map)
+}
+
+const showLine = (line: Line) => showMap({ line })
 
 function showOnMap(itinerary: Itinerary) {
   const trip = currentTrip()
-  if (!trip) return
-  history.pushState({ ...page(), map: true }, '')
-  void openTripMap(itinerary, trip, state.results?.offline === false ? state.results.query : null)
+  if (trip) showMap({ itinerary, trip, query: state.results?.offline === false ? state.results.query : null })
 }
 
 function showDropOnMap(itinerary: Itinerary, from: Place) {
   const { to, drops } = state
   if (!to || !drops) return
-  history.pushState({ ...page(), map: true }, '')
-  void openTripMap(itinerary, { from, to }, { from: from.place, to: drops.to, time: itinerary.startTime, directOnly: false })
+  const query = { from: from.place, to: drops.to, time: itinerary.startTime, directOnly: false }
+  showMap({ itinerary, trip: { from, to }, query })
 }
 
 function walkCard(walk: Itinerary) {
@@ -632,6 +659,44 @@ function render() {
   $('driver-field').hidden = !state.onDrop
 }
 
+/* Leaving and coming back */
+
+function keepSession() {
+  const kept = Object.fromEntries(KEPT.map((key) => [key, state[key]])) as Session['kept']
+  const session: Session = { build: __BUILD__, page: history.state, kept, open: [...openCards], scroll: scrollY, savedAt: Date.now() }
+  saveSession(session)
+}
+
+/** A reload keeps the browser history, while an app opened again from its icon starts with an empty one. */
+function restoreSession() {
+  const session = takeSession<Session>()
+  const isReload = history.state !== null
+  const isRecent = session !== null && Date.now() - session.savedAt < SESSION_TOO_OLD_MS
+    && (!isReload || JSON.stringify(session.page) === JSON.stringify(history.state))
+  const { map: _, ...under } = isRecent ? session.page ?? {} : page()
+  // Another version may have kept its results in another way, but places stay the same.
+  const isComplete = isRecent && session.build === __BUILD__
+  if (isComplete) {
+    Object.assign(state, session.kept)
+    session.open.forEach((key) => openCards.add(key))
+  } else {
+    const { trip, drop, traffic } = under
+    Object.assign(state, { ...trip, ...drop, onDrop: Boolean(drop), onTraffic: Boolean(traffic) })
+  }
+  if (!isReload && Object.keys(under).length) history.pushState(under, '')
+  else if (page().map && !state.map) history.replaceState(under, '')
+  const today = dayKey(Date.now())
+  if (state.day < today) Object.assign(state, { day: today, moment: NOW, results: null, drops: null })
+  for (const field of FIELDS) inputs[field].value = state[field]?.name ?? ''
+  render()
+  if (isComplete) scrollTo(0, session.scroll)
+  // After scrolling, so that the page below finds its position again when the map closes.
+  if (state.map) (isReload ? openMap : showMap)(state.map)
+  if (state.onDrop ? !state.drops : !state.results) searchAgain()
+  refreshIfStale()
+  refreshTrafficIfStale()
+}
+
 /* Events */
 
 for (const field of FIELDS) {
@@ -650,6 +715,7 @@ $('map').addEventListener('cancel', (event) => { event.preventDefault(); history
 addEventListener('popstate', () => {
   if (isMapOpen()) {
     closeMap()
+    state.map = null
     render()
     return
   }
@@ -667,15 +733,16 @@ addEventListener('popstate', () => {
 
 setInterval(() => { updateCountdowns(); refreshIfStale(); refreshTrafficIfStale() }, 15_000)
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return
+  if (document.hidden) {
+    keepSession()
+    return
+  }
   updateCountdowns()
   refreshIfStale()
   refreshTrafficIfStale()
 })
 addEventListener('online', () => { if (!state.onDrop && state.results?.offline) void search() })
 
-if (history.state) history.replaceState(null, '')
-inputs.from.value = state.from.name
-render()
+restoreSession()
 void refreshLines()
 if (import.meta.env.PROD) void navigator.serviceWorker?.register('./sw.js')

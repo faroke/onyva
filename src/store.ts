@@ -56,6 +56,14 @@ export const saveLines = (lines: SavedLines) => write('lines', lines)
 export const loadTraffic = () => read<Traffic | null>('traffic', null)
 export const saveTraffic = (traffic: Traffic) => write('traffic', traffic)
 
+/** What was on screen when the app was left. Taking it removes it, so that a broken one cannot block every start. */
+export function takeSession<T>() {
+  const session = read<T | null>('session', null)
+  localStorage.removeItem('onyva:session')
+  return session
+}
+export const saveSession = (session: unknown) => write('session', session)
+
 const offline = () => read<(Saved & { key: string })[]>('offline', [])
 
 export function saveOffline(trip: Trip, data: Saved) {
