@@ -1,3 +1,4 @@
+import { withShapes, type TripQuery } from './api.ts'
 import { badge } from './card.ts'
 import { $, h } from './dom.ts'
 import { legPath, lineScene, tripScene, type LineFile, type Position, type Scene } from './geo.ts'
@@ -93,12 +94,14 @@ export function closeMap() {
   dialog.close()
 }
 
-export async function openTripMap(itinerary: Itinerary, trip: Trip) {
-  const legs = rides(itinerary)
+export async function openTripMap(chosen: Itinerary, trip: Trip, query: TripQuery | null) {
+  const legs = rides(chosen)
   const [first, last] = [legs[0]!, legs.at(-1)!]
-  const scene = tripScene(itinerary, trip)
   const token = begin()
   describe(`${time(first.startTime)} → ${time(last.endTime)}`, `${first.from.name} → ${last.to.name}`)
+  const itinerary = query ? await withShapes(chosen, query) : chosen
+  if (token !== opening) return
+  const scene = tripScene(itinerary, trip)
   showSteps([
     { label: 'Tout le trajet', positions: scene.positions },
     ...itinerary.legs.map((leg) => ({

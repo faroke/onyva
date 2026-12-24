@@ -1,11 +1,12 @@
 import { h } from './dom.ts'
 import { isMappable } from './geo.ts'
 import { duration, isWalk, keyOf, lineOf, minutesLate, plural, rides, time, walkSeconds } from './lib.ts'
-import type { Itinerary, Leg, Line, Ride } from './types.ts'
+import type { Departure, Itinerary, Leg, Line, Ride } from './types.ts'
 
 interface CardOptions {
   destination: string
   open: Set<string>
+  others: Departure[]
   onMap: (itinerary: Itinerary) => void
   onLine: (line: Line) => void
 }
@@ -58,7 +59,38 @@ function walkText(leg: Leg, itinerary: Itinerary, destination: string) {
   return `Correspondance à ${leg.to.name}, ${duration(leg.duration)} à pied`
 }
 
-function rideDetail(ride: Ride, onLine: CardOptions['onLine']) {
+function keepOpen(node: HTMLDetailsElement, key: string, open: Set<string>) {
+  node.open = open.has(key)
+  node.addEventListener('toggle', () => { open[node.open ? 'add' : 'delete'](key) })
+  return node
+}
+
+function othersView(others: Departure[], isDirect: boolean) {
+  const lines = new Map(others.map(({ line }) => [`${line.kind} ${line.name}`, line]))
+  const groups = [...lines.values()].map((line) => {
+    const departures = others.filter((other) => other.line.kind === line.kind && other.line.name === line.name)
+    const times = departures.map(({ startTime, arrival }) => ({
+      startTime,
+      node: h('span', {}, h('time', { datetime: startTime }, time(startTime)), arrival && ` (arrivée ${time(arrival)})`),
+    }))
+    return { times, node: h('li', {}, badge(line), times.map(({ node }) => node)) }
+  })
+  const view = h('div', { class: 'others' },
+    h('p', {}, isDirect ? 'Autres départs possibles' : 'Aussi possible, avec la même correspondance'),
+    h('ul', {}, groups.map(({ node }) => node)))
+  const tick = () => {
+    for (const { times, node } of groups) {
+      for (const { startTime, node: entry } of times) entry.hidden = Date.parse(startTime) < Date.now()
+      node.hidden = times.every(({ node: entry }) => entry.hidden)
+    }
+    view.hidden = groups.every(({ node }) => node.hidden)
+  }
+  ticks.push(tick)
+  tick()
+  return view
+}
+
+function rideDetail(ride: Ride, { open, onLine }: CardOptions) {
   const direction = ride.terminus || ride.headsign
   const mission = ride.terminus && /^[A-Z]{4}$/.test(ride.headsign ?? '') ? ` (${ride.headsign})` : ''
   const node = h('li', { class: 'ride' },
@@ -71,9 +103,9 @@ function rideDetail(ride: Ride, onLine: CardOptions['onLine']) {
         ride.lineId && h('button', { type: 'button', class: 'link', onclick: () => onLine(lineOf(ride)) }, 'Voir toute la ligne')),
       direction && h('p', {}, `Direction ${direction}${mission}`),
       h('p', { class: 'quiet' }, `${duration(ride.duration)}, ${ride.realTime ? 'temps réel' : 'horaire théorique'}`),
-      ride.stops.length > 0 && h('details', { class: 'stops' },
+      ride.stops.length > 0 && keepOpen(h('details', { class: 'stops' },
         h('summary', {}, `${plural(ride.stops.length, 'arrêt')} ${ride.stops.length > 1 ? 'intermédiaires' : 'intermédiaire'}`),
-        h('ul', {}, ride.stops.map((stop) => h('li', {}, h('span', { class: 'at' }, time(stop.time)), stop.name)))),
+        h('ul', {}, ride.stops.map((stop) => h('li', {}, h('span', { class: 'at' }, time(stop.time)), stop.name)))), `stops:${ride.tripId}`, open),
       ride.alerts.map((title) => h('p', { class: 'alert' }, title))),
     h('div', { class: 'stop' },
       h('span', { class: 'at' }, clock(ride.endTime, ride.scheduledEndTime)),
@@ -83,7 +115,8 @@ function rideDetail(ride: Ride, onLine: CardOptions['onLine']) {
   return node
 }
 
-export function card(itinerary: Itinerary, { destination, open, onMap, onLine }: CardOptions) {
+export function card(itinerary: Itinerary, options: CardOptions) {
+  const { destination, open, others, onMap, onLine } = options
   const key = keyOf(itinerary)
   const legs = rides(itinerary)
   const first = legs[0]!
@@ -92,7 +125,7 @@ export function card(itinerary: Itinerary, { destination, open, onMap, onLine }:
   const transfers = legs.length - 1
   const walk = walkSeconds(itinerary)
   const until = h('b', { class: 'until' }, cancelled && 'Supprimé')
-  const node = h('details', { class: cancelled ? 'card cancelled' : 'card', open: open.has(key) },
+  const node = keepOpen(h('details', { class: cancelled ? 'card cancelled' : 'card' },
     h('summary', {},
       h('div', { class: 'times' },
         h('div', {}, clock(first.startTime, first.scheduledStartTime)),
@@ -105,17 +138,17 @@ export function card(itinerary: Itinerary, { destination, open, onMap, onLine }:
       h('p', { class: 'meta' },
         h('span', {}, `${duration(itinerary.duration)} en tout`),
         h('span', {}, transfers ? plural(transfers, 'correspondance') : 'Direct'),
-        walk > 0 && h('span', {}, `${duration(walk)} à pied`))),
+        walk > 0 && h('span', {}, `${duration(walk)} à pied`)),
+      others.length > 0 && othersView(others, transfers === 0)),
     h('div', { class: 'detail' },
       isMappable(itinerary) && h('button', { type: 'button', class: 'more', onclick: () => onMap(itinerary) }, 'Voir sur la carte'),
       h('ol', { class: 'legs' },
         itinerary.legs.map((leg) => (isWalk(leg)
           ? h('li', { class: 'walk' }, h('span', { class: 'at' }, time(leg.startTime)),
             h('p', {}, walkText(leg, itinerary, destination)))
-          : rideDetail(leg, onLine))),
+          : rideDetail(leg, options))),
         isWalk(itinerary.legs.at(-1)!) && h('li', { class: 'walk' },
-          h('span', { class: 'at' }, time(itinerary.endTime)), h('p', {}, h('strong', {}, destination))))))
-  node.addEventListener('toggle', () => { open[node.open ? 'add' : 'delete'](key) })
+          h('span', { class: 'at' }, time(itinerary.endTime)), h('p', {}, h('strong', {}, destination)))))), key, open)
   if (!cancelled) {
     const tick = () => {
       until.textContent = countdown(itinerary)

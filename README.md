@@ -29,7 +29,9 @@ chaque lundi pour mettre à jour les fiches des lignes.
 
 ## Règles d'affichage
 
-- Un trajet avec une correspondance de plus n'est montré que s'il fait gagner au moins 5 minutes.
+- Un trajet avec une correspondance de plus n'est montré que s'il fait gagner au moins 5 minutes de trajet ou de marche.
+- Sous un trajet, « Aussi possible » liste les autres bus, métros ou trains qui attrapent la même correspondance.
+- Les horaires « Maintenant » se mettent à jour chaque minute tant que l'app est à l'écran.
 - Les infos trafic ne s'affichent que si elles s'appliquent à l'heure du trajet.
 
 ## Conditions de Transitous

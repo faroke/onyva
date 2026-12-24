@@ -1,9 +1,12 @@
-import { isRide, slim } from './lib.ts'
-import type { ApiMatch, ApiPlan, FoundPlace, Itinerary } from './types.ts'
+import { isRide, keyOf, slim } from './lib.ts'
+import type { ApiItinerary, ApiMatch, ApiPlan, FoundPlace, Itinerary } from './types.ts'
 
 const API = 'https://api.transitous.org/api'
 const PARIS = '48.8566,2.3522'
 const WINDOW_SECONDS = 2 * 3600
+const SHAPES_WINDOW_SECONDS = 15 * 60
+const SHAPES_TIMEOUT_MS = 4000
+const MAX_ALTERNATIVES = 10
 
 export interface TripQuery {
   from: string
@@ -49,15 +52,23 @@ export async function searchPlaces(text: string, near: string | null, signal: Ab
   })
 }
 
-export async function searchTrips(query: TripQuery, signal: AbortSignal, cursor?: string): Promise<TripPage> {
-  const plan = await get<ApiPlan>('/v6/plan', {
+const planTrips = (query: TripQuery, params: Record<string, string>, signal: AbortSignal) =>
+  get<ApiPlan>('/v6/plan', {
     fromPlace: query.from,
     toPlace: query.to,
     time: query.time,
-    searchWindow: String(WINDOW_SECONDS),
     numItineraries: '5',
     language: 'fr',
     ...(query.directOnly && { maxTransfers: '0' }),
+    ...params,
+  }, signal)
+
+export async function searchTrips(query: TripQuery, signal: AbortSignal, cursor?: string): Promise<TripPage> {
+  const plan = await planTrips(query, {
+    searchWindow: String(WINDOW_SECONDS),
+    numLegAlternatives: String(MAX_ALTERNATIVES),
+    // Shapes would make the answer four times heavier: the map asks for them when it opens.
+    detailedLegs: 'false',
     ...(cursor && { pageCursor: cursor }),
   }, signal)
   return {
@@ -66,4 +77,30 @@ export async function searchTrips(query: TripQuery, signal: AbortSignal, cursor?
     earlier: plan.previousPageCursor || null,
     later: plan.nextPageCursor || null,
   }
+}
+
+/** Light, but the API marks it as experimental: it may change or vanish without notice. */
+async function reloadWithShapes({ id }: Itinerary) {
+  if (!id) return []
+  const params = { itineraryId: id, language: 'fr' }
+  return [slim(await get<ApiItinerary>('/v6/refresh-itinerary', params, AbortSignal.timeout(SHAPES_TIMEOUT_MS)))]
+}
+
+async function searchWithShapes({ startTime }: Itinerary, query: TripQuery) {
+  const params = { searchWindow: String(SHAPES_WINDOW_SECONDS) }
+  const plan = await planTrips({ ...query, time: startTime }, params, AbortSignal.timeout(SHAPES_TIMEOUT_MS))
+  return plan.itineraries.map(slim)
+}
+
+/** The same journey with the shapes the map draws, or as it was when they cannot be found. */
+export async function withShapes(itinerary: Itinerary, query: TripQuery): Promise<Itinerary> {
+  for (const load of [reloadWithShapes, searchWithShapes]) {
+    try {
+      const found = (await load(itinerary, query)).find((other) => keyOf(other) === keyOf(itinerary))
+      if (found) return found
+    } catch (error) {
+      console.warn('Tracés indisponibles', error)
+    }
+  }
+  return itinerary
 }

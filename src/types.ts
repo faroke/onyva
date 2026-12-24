@@ -68,11 +68,24 @@ export interface Ride extends BaseLeg {
 
 export type Leg = Walk | Ride
 
+/** Another vehicle that can replace the first ride of a journey. */
+export interface Departure {
+  tripId: string
+  line: Line
+  startTime: string
+  /** Only for journeys without a transfer: otherwise the connection, and so the arrival, is the same. */
+  arrival?: string
+}
+
 export interface Itinerary {
+  /** Lets the API find this journey again. Missing on journeys saved by older versions. */
+  id?: string
   startTime: string
   endTime: string
   duration: number
   legs: Leg[]
+  /** Missing on journeys saved by older versions. */
+  others?: Departure[]
 }
 
 /** The parts of the MOTIS API responses the app reads. */
@@ -115,9 +128,12 @@ export interface ApiLeg {
   tripTo?: { name: string }
   intermediateStops?: ApiStop[]
   alerts?: ApiAlert[]
+  /** Each one is a walk, a ride and a walk. */
+  alternatives?: ApiLeg[][]
 }
 
 export interface ApiItinerary {
+  id?: string
   startTime: string
   endTime: string
   duration: number

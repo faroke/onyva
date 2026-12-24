@@ -2,7 +2,9 @@ import './style.css'
 import { searchPlaces, searchTrips, type TripPage, type TripQuery } from './api.ts'
 import { card, clearCountdowns, lineButton, updateCountdowns } from './card.ts'
 import { $, h } from './dom.ts'
-import { addDays, dayKey, dayLabel, duration, hour, merge, modeName, parisToDate, rides, simplify, time } from './lib.ts'
+import {
+  addDays, assignOthers, dayKey, dayLabel, duration, hour, keyOf, merge, modeName, parisToDate, refreshed, rides, simplify, time,
+} from './lib.ts'
 import { fetchLines } from './idfm.ts'
 import { closeMap, isMapOpen, openLineMap, openTripMap } from './map-dialog.ts'
 import {
@@ -66,6 +68,7 @@ const state: State = {
 let searchRequest: AbortController | null = null
 let suggestRequest: AbortController | null = null
 let suggestTimer: number | undefined
+let refreshedAt = 0
 
 const currentTrip = (): Trip | null => state.to && { from: state.from, to: state.to }
 const cityOf = (place: Place) => (place.city && place.city !== place.name ? place.city : '')
@@ -163,6 +166,17 @@ function goHome() {
   stopEditing()
 }
 
+async function fetchTrips(trip: Trip, signal: AbortSignal): Promise<LiveResults> {
+  const isNow = state.moment === NOW
+  const { directOnly } = state
+  const time = (isNow ? new Date() : parisToDate(state.day, state.moment)).toISOString()
+  const query: TripQuery = { from: await resolvePlace(trip.from), to: await resolvePlace(trip.to), directOnly, time }
+  const page = await searchTrips(query, signal)
+  const fetchedAt = Date.now()
+  if (isNow && !directOnly) saveOffline(trip, { itineraries: page.itineraries, fetchedAt })
+  return { ...page, query, fetchedAt, pages: 1, offline: false }
+}
+
 async function search() {
   const trip = currentTrip()
   if (!trip) return
@@ -172,18 +186,10 @@ async function search() {
   Object.assign(state, { results: null, error: null, loading: 'all' })
   render()
   try {
-    const from = await resolvePlace(trip.from)
-    const to = await resolvePlace(trip.to)
+    const results = await fetchTrips(trip, request.signal)
     if (request.signal.aborted) return
-    const query: TripQuery = {
-      from, to, directOnly: state.directOnly,
-      time: (isNow ? new Date() : parisToDate(state.day, state.moment)).toISOString(),
-    }
-    const page = await searchTrips(query, request.signal)
-    const fetchedAt = Date.now()
-    state.results = { ...page, query, fetchedAt, pages: 1, offline: false }
-    if (isNow && !state.directOnly) saveOffline(trip, { itineraries: page.itineraries, fetchedAt })
-    $('live').textContent = `${simplify(page.itineraries).length} trajets trouvés`
+    state.results = results
+    $('live').textContent = `${simplify(results.itineraries).length} trajets trouvés`
   } catch (error) {
     if (request.signal.aborted) return
     console.error(error)
@@ -195,9 +201,42 @@ async function search() {
   render()
 }
 
+/** Updates the times in place, without clearing the screen. */
+async function refresh() {
+  const trip = currentTrip()
+  const { results: old } = state
+  if (!trip || !old) return
+  searchRequest?.abort()
+  const request = searchRequest = new AbortController()
+  refreshedAt = Date.now()
+  try {
+    const fresh = await fetchTrips(trip, request.signal)
+    if (request.signal.aborted) return
+    const morePages = !old.offline && old.pages > 1
+    state.results = {
+      ...fresh,
+      itineraries: refreshed(old.itineraries, fresh.itineraries, Date.now(), (i) => morePages || openCards.has(keyOf(i))),
+      ...(morePages && { earlier: old.earlier, later: old.later, pages: old.pages }),
+    }
+    state.error = null
+  } catch (error) {
+    if (request.signal.aborted) return
+    console.error(error)
+    if (!(error instanceof PositionError)) state.error = 'network'
+  }
+  if (!state.editing && !isMapOpen()) render()
+}
+
+function refreshIfStale() {
+  const { results } = state
+  if (document.hidden || !results || state.editing || state.loading || state.moment !== NOW || isMapOpen()) return
+  if (Date.now() - Math.max(results.fetchedAt, refreshedAt) > STALE_MS) void refresh()
+}
+
 async function loadMore(direction: Direction) {
   const { results } = state
   if (!results || results.offline) return
+  searchRequest?.abort()
   const request = searchRequest = new AbortController()
   Object.assign(state, { loading: direction, error: null })
   render()
@@ -296,11 +335,12 @@ function showOnMap(itinerary: Itinerary) {
   const trip = currentTrip()
   if (!trip) return
   history.pushState({ trip: true, map: true }, '')
-  void openTripMap(itinerary, trip)
+  void openTripMap(itinerary, trip, state.results?.offline === false ? state.results.query : null)
 }
 
 function timeline(itineraries: Itinerary[], trip: Trip) {
   const today = dayKey(Date.now())
+  const others = assignOthers(itineraries)
   const nodes: HTMLElement[] = []
   let lastDay = today
   let lastSlot = ''
@@ -313,7 +353,9 @@ function timeline(itineraries: Itinerary[], trip: Trip) {
       lastSlot = slot
       lastDay = day
     }
-    nodes.push(card(itinerary, { destination: trip.to.name, open: openCards, onMap: showOnMap, onLine: showLine }))
+    nodes.push(card(itinerary, {
+      destination: trip.to.name, open: openCards, others: others.get(itinerary) ?? [], onMap: showOnMap, onLine: showLine,
+    }))
   }
   return nodes
 }
@@ -431,13 +473,11 @@ addEventListener('popstate', () => {
   else if (!history.state?.trip) goHome()
 })
 
-setInterval(updateCountdowns, 15_000)
+setInterval(() => { updateCountdowns(); refreshIfStale() }, 15_000)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return
   updateCountdowns()
-  const { results } = state
-  if (!results || state.editing || state.loading || state.moment !== NOW || isMapOpen()) return
-  if (results.offline || (results.pages === 1 && Date.now() - results.fetchedAt > STALE_MS)) void search()
+  refreshIfStale()
 })
 addEventListener('online', () => { if (state.results?.offline) void search() })
 

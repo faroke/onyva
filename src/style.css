@@ -98,6 +98,11 @@ button.badge::after { content: ""; position: absolute; inset: -8px -3px; }
 .plans .badge::after { inset: -4px; }
 .meta { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: .9rem; color: var(--quiet); }
 .warn { color: var(--warn-ink); background: var(--warn-bg); border-radius: 6px; padding: 3px 8px; font-size: .85rem; }
+.others { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--rule); font-size: .9rem; }
+.others p { color: var(--quiet); }
+.others ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.others li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.others time { font-weight: 700; font-variant-numeric: tabular-nums; }
 .gone > summary { opacity: .55; }
 .cancelled time { text-decoration: line-through; }
 .cancelled .until { color: var(--late); }

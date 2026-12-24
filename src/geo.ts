@@ -1,5 +1,5 @@
 import type { Feature, FeatureCollection, LineString, MultiLineString, Point } from 'geojson'
-import { isWalk, time } from './lib.ts'
+import { isSameStation, isWalk, time } from './lib.ts'
 import type { Section } from './sections.ts'
 import type { Itinerary, Leg, Line, Stop, Trip } from './types.ts'
 
@@ -97,23 +97,13 @@ export interface LineFile {
   sections: Section<number>[]
 }
 
-const SAME_STATION_METERS = 300
-const METERS_PER_DEGREE = 111_320
-const PARIS_LATITUDE = 48.85
-
-/** Accurate enough across Île-de-France. */
-function metersBetween([lon1, lat1]: Position, [lon2, lat2]: Position) {
-  const x = (lon2 - lon1) * Math.cos(PARIS_LATITUDE * Math.PI / 180)
-  return Math.hypot(x, lat2 - lat1) * METERS_PER_DEGREE
-}
-
 /** Makes one station out of the platforms or kerbs that share a name, usually one per direction. */
 export function mergeStops(stops: Station[]) {
   const stations: Station[] = []
   const stationOf = new Map<Station, number>()
   for (const stop of new Set(stops)) {
     const known = stations.findIndex((station) =>
-      station.name === stop.name && metersBetween(station.position, stop.position) < SAME_STATION_METERS)
+      station.name === stop.name && isSameStation(station.position, stop.position))
     stationOf.set(stop, known === -1 ? stations.push(stop) - 1 : known)
   }
   return { stations, stationOf }
