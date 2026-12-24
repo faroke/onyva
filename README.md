@@ -4,19 +4,24 @@ https://faroke.github.io/onyva/
 
 PWA personnelle : je dis où je vais, je vois tous les trains, métros et bus à venir, dans l'ordre, avec le temps réel.
 
-Aucune dépendance, aucune étape de construction, aucun serveur : des fichiers statiques qui appellent
-l'API publique [Transitous](https://transitous.org/api/).
+TypeScript et Vite, sans serveur : le site appelle l'API publique [Transitous](https://transitous.org/api/) pour les
+horaires et [OpenFreeMap](https://openfreemap.org/) pour le fond de carte, dessiné par MapLibre.
 
-- `npm run dev` : l'app sur http://127.0.0.1:4180
-- `npm test` : tests de la logique (`lib.js`)
+- `npm run dev` : l'app sur http://localhost:4180
+- `npm test` : tests de la logique
+- `npm run build` : vérification des types et construction dans `dist/`
 
-| Fichier | Rôle |
+Un push sur `main` met le site en ligne (`.github/workflows/deploy.yml`), si les tests passent.
+
+| Dans `src/` | Rôle |
 |---|---|
-| `lib.js` | dates à l'heure de Paris, tri et simplification des trajets |
-| `api.js` | recherche de lieux et de trajets |
-| `store.js` | favoris, trajets récents, horaires gardés hors connexion (sur l'appareil) |
-| `app.js` | état et affichage |
-| `sw.js` | ouverture hors connexion |
+| `lib.ts` | dates à l'heure de Paris, tri et simplification des trajets |
+| `geo.ts` | tracé des trajets et arrêts pour la carte |
+| `api.ts` | recherche de lieux et de trajets |
+| `store.ts` | favoris, trajets récents, horaires gardés hors connexion (sur l'appareil) |
+| `app.ts`, `card.ts` | état et affichage |
+| `map-dialog.ts`, `map.ts` | carte, chargée seulement à son ouverture |
+| `sw.ts` | ouverture hors connexion |
 
 ## Règles d'affichage
 

@@ -1,13 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addDays, dayKey, dayLabel, duration, merge, parisToDate, simplify, slim, time } from '../lib.js'
+import { addDays, dayKey, dayLabel, duration, merge, parisToDate, simplify, slim, time } from '../src/lib.ts'
+import type { ApiAlert, ApiItinerary, Itinerary, Ride } from '../src/types.ts'
 
-const at = (hhmm) => `2026-12-24T${hhmm}:00Z`
-const ride = (tripId, start, end, extra = {}) => ({
-  mode: 'BUS', tripId, startTime: at(start), endTime: at(end), duration: 60,
-  from: { name: 'A' }, to: { name: 'B' }, ...extra,
+const at = (hhmm: string) => `2026-12-24T${hhmm}:00Z`
+const ride = (tripId: string, start: string, end: string, cancelled = false): Ride => ({
+  mode: 'BUS', tripId, startTime: at(start), endTime: at(end), duration: 60, cancelled, realTime: true,
+  line: '1', color: null, textColor: null, stops: [], alerts: [],
+  from: { name: 'A', time: at(start) }, to: { name: 'B', time: at(end) },
 })
-const trip = (start, end, ...legs) => ({ startTime: at(start), endTime: at(end), legs })
+const trip = (start: string, end: string, ...legs: Ride[]): Itinerary =>
+  ({ startTime: at(start), endTime: at(end), duration: 60, legs })
 
 test('converts Paris wall time in winter, in summer and around the clock changes', () => {
   assert.equal(parisToDate('2026-12-24', '17:00').toISOString(), '2026-12-24T16:00:00.000Z')
@@ -45,7 +48,7 @@ test('keeps a transfer that saves real time', () => {
 })
 
 test('keeps the alternative when the simpler journey is cancelled', () => {
-  const direct = trip('16:20', '17:02', ride('E1', '16:27', '17:02', { cancelled: true }))
+  const direct = trip('16:20', '17:02', ride('E1', '16:27', '17:02', true))
   const other = trip('16:22', '17:02', ride('bus', '16:22', '16:23'), ride('E2', '16:27', '17:02'))
   assert.equal(simplify([direct, other]).length, 2)
 })
@@ -57,12 +60,20 @@ test('merges pages without duplicates, in departure order', () => {
 })
 
 test('only keeps alerts that apply during the ride', () => {
-  const leg = ride('E1', '16:27', '17:02', {
-    alerts: [
-      { headerText: 'Travaux en janvier', impactPeriod: [{ start: '2027-01-04T21:00:00Z', end: '2027-01-05T01:30:00Z' }] },
-      { headerText: 'Offre réduite', impactPeriod: [{ start: '2026-12-21T02:00:00Z', end: '2027-01-04T02:00:00Z' }] },
-      { headerText: 'Offre réduite', impactPeriod: [{ start: '2026-12-21T02:00:00Z' }] },
-    ],
-  })
-  assert.deepEqual(slim(trip('16:20', '17:02', leg)).legs[0].alerts, ['Offre réduite'])
+  const january: ApiAlert = {
+    headerText: 'Travaux en janvier', impactPeriod: [{ start: '2027-01-04T21:00:00Z', end: '2027-01-05T01:30:00Z' }],
+  }
+  const holidays: ApiAlert = {
+    headerText: 'Offre réduite', impactPeriod: [{ start: '2026-12-21T02:00:00Z', end: '2027-01-04T02:00:00Z' }],
+  }
+  const stop = { name: 'A', lat: 48, lon: 2, departure: at('16:27') }
+  const itinerary: ApiItinerary = {
+    startTime: at('16:20'), endTime: at('17:02'), duration: 60,
+    legs: [{
+      mode: 'REGIONAL_RAIL', startTime: at('16:27'), endTime: at('17:02'), duration: 60, from: stop, to: stop,
+      alerts: [january, holidays, { headerText: 'Offre réduite', impactPeriod: [{ start: '2026-12-21T02:00:00Z' }] }],
+    }],
+  }
+  const [leg] = slim(itinerary).legs
+  assert.deepEqual(leg && 'alerts' in leg && leg.alerts, ['Offre réduite'])
 })
