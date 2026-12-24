@@ -1,4 +1,4 @@
-import type { Itinerary, Line, Trip } from './types.ts'
+import type { Itinerary, Line, Traffic, Trip } from './types.ts'
 
 interface Saved {
   itineraries: Itinerary[]
@@ -47,6 +47,9 @@ export function remember(trip: Trip) {
 export const loadLines = () => read<SavedLines | null>('lines', null)
 export const saveLines = (lines: SavedLines) => write('lines', lines)
 
+export const loadTraffic = () => read<Traffic | null>('traffic', null)
+export const saveTraffic = (traffic: Traffic) => write('traffic', traffic)
+
 const offline = () => read<(Saved & { key: string })[]>('offline', [])
 
 export function saveOffline(trip: Trip, data: Saved) {
@@ -55,3 +58,6 @@ export function saveOffline(trip: Trip, data: Saved) {
 }
 
 export const loadOffline = (trip: Trip): Saved | undefined => offline().find((entry) => entry.key === tripKey(trip))
+
+/** From the trip searched last to the oldest. */
+export const savedJourneys = () => offline().flatMap(({ itineraries }) => itineraries)

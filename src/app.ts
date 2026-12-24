@@ -8,8 +8,11 @@ import {
 import { fetchLines } from './idfm.ts'
 import { closeMap, isMapOpen, openLineMap, openTripMap } from './map-dialog.ts'
 import {
-  favorites, isFavorite, loadLines, loadOffline, recents, remember, saveLines, saveOffline, toggleFavorite,
+  favorites, isFavorite, loadLines, loadOffline, loadTraffic, recents, remember, savedJourneys, saveLines, saveOffline, saveTraffic,
+  toggleFavorite,
 } from './store.ts'
+import { trafficView } from './traffic-view.ts'
+import { fetchTraffic } from './traffic.ts'
 import type { FoundPlace, Itinerary, Line, Place, Trip } from './types.ts'
 
 type Field = 'from' | 'to'
@@ -35,6 +38,7 @@ interface State {
   moment: string
   directOnly: boolean
   editing: Field | null
+  onTraffic: boolean
   suggestions: FoundPlace[]
   suggestError: boolean
   position: string | null
@@ -48,6 +52,8 @@ class PositionError extends Error {}
 const HERE: Place = { name: 'Ma position', place: 'here' }
 const NOW = 'now'
 const STALE_MS = 60_000
+const TRAFFIC_STALE_MS = 10 * 60_000
+const TRAFFIC_TOO_OLD_MS = 60 * 60_000
 const DAYS_AHEAD = 14
 const LINES_STALE_MS = 7 * 24 * 3600_000
 const LINE_KINDS = ['RER', 'Métro', 'Train', 'Tram', 'Navette']
@@ -62,13 +68,14 @@ const openCards = new Set<string>()
 
 const state: State = {
   from: HERE, to: null, day: dayKey(Date.now()), moment: NOW, directOnly: false,
-  editing: null, suggestions: [], suggestError: false, position: null,
+  editing: null, onTraffic: false, suggestions: [], suggestError: false, position: null,
   results: null, loading: null, error: null,
 }
 let searchRequest: AbortController | null = null
 let suggestRequest: AbortController | null = null
 let suggestTimer: number | undefined
 let refreshedAt = 0
+const trafficState = { loading: false, failed: false, triedAt: 0 }
 
 const currentTrip = (): Trip | null => state.to && { from: state.from, to: state.to }
 const cityOf = (place: Place) => (place.city && place.city !== place.name ? place.city : '')
@@ -156,14 +163,16 @@ function startTrip() {
   if (history.state?.trip) history.replaceState({ trip: true }, '')
   else history.pushState({ trip: true }, '')
   remember(trip)
-  Object.assign(state, { day: dayKey(Date.now()), moment: NOW })
+  Object.assign(state, { day: dayKey(Date.now()), moment: NOW, onTraffic: false })
   void search()
 }
 
 function goHome() {
   searchRequest?.abort()
-  Object.assign(state, { to: null, results: null, error: null, loading: null })
+  const onTraffic = Boolean(history.state?.traffic)
+  Object.assign(state, { to: null, results: null, error: null, loading: null, onTraffic })
   stopEditing()
+  refreshTrafficIfStale()
 }
 
 async function fetchTrips(trip: Trip, signal: AbortSignal): Promise<LiveResults> {
@@ -303,6 +312,7 @@ function homeView() {
     isNew && h('p', { class: 'empty' }, 'Indique où tu vas : tous les départs à venir s’affichent, les uns après les autres.'),
     tripList('Favoris', favorites()),
     tripList('Trajets récents', others),
+    h('ul', { class: 'rows entry' }, row('État du trafic', 'Tes lignes et les perturbations en cours', openTraffic)),
     linesView(),
   ]
 }
@@ -314,6 +324,51 @@ function linesView() {
     h('dl', { class: 'plans' }, LINE_KINDS.map((kind) => h('div', {},
       h('dt', {}, kind),
       h('dd', {}, lines.filter((line) => line.kind === kind).map((line) => lineButton(line, showLine, true)))))))
+}
+
+/** Older notices would be misleading. */
+function knownTraffic() {
+  const traffic = loadTraffic()
+  return traffic && Date.now() - traffic.fetchedAt < TRAFFIC_TOO_OLD_MS ? traffic : null
+}
+
+function openTraffic() {
+  history.pushState({ traffic: true }, '')
+  state.onTraffic = true
+  render()
+  scrollTo(0, 0)
+  refreshTrafficIfStale()
+}
+
+const trafficPage = () => trafficView({
+  ...trafficState,
+  traffic: knownTraffic(),
+  lines: loadLines()?.lines ?? [],
+  journeys: savedJourneys(),
+  onLine: showLine,
+  onRefresh: () => { void refreshTraffic() },
+  onClose: () => history.back(),
+})
+
+const isTrafficShown = () => state.onTraffic && !state.editing && !isMapOpen()
+
+async function refreshTraffic() {
+  if (trafficState.loading) return
+  Object.assign(trafficState, { loading: true, failed: false, triedAt: Date.now() })
+  if (isTrafficShown()) render()
+  try {
+    saveTraffic(await fetchTraffic(savedJourneys()))
+  } catch (error) {
+    console.error(error)
+    trafficState.failed = true
+  }
+  trafficState.loading = false
+  if (isTrafficShown()) render()
+}
+
+function refreshTrafficIfStale() {
+  if (document.hidden || !isTrafficShown()) return
+  if (Date.now() - Math.max(loadTraffic()?.fetchedAt ?? 0, trafficState.triedAt) > TRAFFIC_STALE_MS) void refreshTraffic()
 }
 
 async function refreshLines() {
@@ -328,7 +383,9 @@ async function refreshLines() {
 
 function showLine(line: Line) {
   history.pushState({ ...history.state, map: true }, '')
-  void openLineMap(line)
+  const traffic = loadTraffic()
+  const isFresh = traffic && Date.now() - traffic.fetchedAt < TRAFFIC_STALE_MS
+  void openLineMap(line, isFresh ? traffic.lines[line.id] : undefined)
 }
 
 function showOnMap(itinerary: Itinerary) {
@@ -443,7 +500,8 @@ function renderWhen() {
 function view() {
   if (state.editing) return suggestionsView(state.editing)
   const trip = currentTrip()
-  return trip ? resultsView(trip) : homeView()
+  if (trip) return resultsView(trip)
+  return state.onTraffic ? trafficPage() : homeView()
 }
 
 function render() {
@@ -469,15 +527,18 @@ $('swap').addEventListener('click', () => { if (state.to) openTrip({ from: state
 $('map-close').addEventListener('click', () => history.back())
 $('map').addEventListener('cancel', (event) => { event.preventDefault(); history.back() })
 addEventListener('popstate', () => {
-  if (isMapOpen()) closeMap()
-  else if (!history.state?.trip) goHome()
+  if (isMapOpen()) {
+    closeMap()
+    render()
+  } else if (!history.state?.trip) goHome()
 })
 
-setInterval(() => { updateCountdowns(); refreshIfStale() }, 15_000)
+setInterval(() => { updateCountdowns(); refreshIfStale(); refreshTrafficIfStale() }, 15_000)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return
   updateCountdowns()
   refreshIfStale()
+  refreshTrafficIfStale()
 })
 addEventListener('online', () => { if (state.results?.offline) void search() })
 

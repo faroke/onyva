@@ -11,12 +11,13 @@ import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream } from 'node:stream/web'
-import { mergeStops, type LineFile, type Station } from '../src/geo.ts'
+import { mergeStops, pickHubs, type LineFile, type ServedStation, type Station } from '../src/geo.ts'
 import { sectionsOf } from '../src/sections.ts'
 
 const SOURCE = 'https://eu.ftp.opendatasoft.com/stif/GTFS/IDFM-gtfs.zip'
 const OUTPUT = 'public/lines'
 const FEWEST_LINES_EXPECTED = 1000
+const RAIL_TYPES = ['0', '1', '2', '7']
 
 function splitRow(row: string) {
   if (!row.includes('"')) return row.split(',')
@@ -42,6 +43,11 @@ async function buildLines(zip: string) {
   const stops = new Map<string, Station>()
   await readTable(zip, 'stops', ['stop_id', 'stop_name', 'stop_lon', 'stop_lat'], (id, name, lon, lat) => {
     stops.set(id, { name, position: [Number(lon), Number(lat)] })
+  })
+
+  const railLines = new Set<string>()
+  await readTable(zip, 'routes', ['route_id', 'route_type', 'route_short_name'], (route, type, name) => {
+    if (RAIL_TYPES.includes(type) && name !== 'TER') railLines.add(route.replace('IDFM:', ''))
   })
 
   const lineOfTrip = new Map<string, string>()
@@ -70,7 +76,19 @@ async function buildLines(zip: string) {
   })
   endTrip()
 
-  return new Map([...patternsByLine].map(([line, patterns]) => [line, lineFile(patterns, stops)]))
+  const lines = new Map([...patternsByLine].map(([line, patterns]) => [line, lineFile(patterns, stops)]))
+  const rail = [...patternsByLine].filter(([line]) => railLines.has(line))
+  return { lines, hubs: pickHubs(rail.map(([, patterns]) => servedStations(patterns, stops))) }
+}
+
+function servedStations(patterns: Map<string, number>, stops: Map<string, Station>) {
+  const served = new Map<string, ServedStation>()
+  for (const [key, trips] of patterns) {
+    for (const id of new Set(key.split('|'))) {
+      served.set(id, { position: stops.get(id)!.position, trips: (served.get(id)?.trips ?? 0) + trips })
+    }
+  }
+  return [...served.values()]
 }
 
 function lineFile(patterns: Map<string, number>, stops: Map<string, Station>): LineFile {
@@ -100,12 +118,13 @@ async function download(folder: string) {
 
 const folder = await mkdtemp(join(tmpdir(), 'onyva-'))
 try {
-  const lines = await buildLines(process.argv[2] ?? await download(folder))
+  const { lines, hubs } = await buildLines(process.argv[2] ?? await download(folder))
   if (lines.size < FEWEST_LINES_EXPECTED) throw new Error(`Only ${lines.size} lines found`)
   await rm(OUTPUT, { recursive: true, force: true })
   await mkdir(OUTPUT, { recursive: true })
   await Promise.all([...lines].map(([id, file]) => writeFile(join(OUTPUT, `${id}.json`), JSON.stringify(file))))
-  console.log(`${lines.size} lignes écrites dans ${OUTPUT}`)
+  await writeFile(join(OUTPUT, 'hubs.json'), JSON.stringify(hubs))
+  console.log(`${lines.size} lignes et ${hubs.length} gares repères écrites dans ${OUTPUT}`)
 } finally {
   await rm(folder, { recursive: true })
 }

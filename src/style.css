@@ -156,3 +156,21 @@ button.badge::after { content: ""; position: absolute; inset: -8px -3px; }
 
 footer { padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px); text-align: center; font-size: .8rem; color: var(--quiet); }
 footer a { color: inherit; }
+
+.state { display: flex; align-items: center; gap: 12px; }
+.state .badge { display: inline-flex; flex: none; color: var(--card); font-size: 1rem; }
+.state .badge small { font-size: .78rem; }
+.state > span:last-child { flex: 1; min-width: 0; }
+.state b, .notice span { display: block; }
+.state b, .notice b { font-size: .85rem; color: var(--warn-ink); }
+.state.disrupted b, .notice.disrupted b { color: var(--late); }
+.state.disrupted > span:last-child { color: var(--ink); }
+.entry { margin-top: 20px; }
+.states { margin-top: 18px; font-size: .9rem; }
+.states p { color: var(--quiet); }
+.states div { display: flex; flex-wrap: wrap; gap: 14px 8px; margin-top: 6px; }
+#map-traffic { padding: 8px 0; display: grid; gap: 6px; }
+.notice { border-radius: 8px; background: var(--bg); }
+.notice summary { padding: 10px 12px; min-height: 44px; cursor: pointer; font-size: .95rem; }
+.notice p { padding: 0 12px 12px; font-size: .9rem; white-space: pre-line; overflow-wrap: anywhere; }
+.notice.upcoming b { color: var(--quiet); }

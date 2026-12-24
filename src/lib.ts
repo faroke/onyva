@@ -1,5 +1,5 @@
 import type { Position } from './geo.ts'
-import type { ApiItinerary, ApiLeg, ApiStop, Departure, Itinerary, Leg, Line, Ride, Stop, Walk } from './types.ts'
+import type { ApiAlert, ApiItinerary, ApiLeg, ApiStop, Departure, Itinerary, Leg, Line, Ride, Stop, Walk } from './types.ts'
 
 export const TZ = 'Europe/Paris'
 
@@ -82,12 +82,15 @@ export const lineOf = (ride: Ride): Line => ({
 
 const hex = (color?: string) => (color && /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : null)
 
+export const appliesDuring = ({ impactPeriod: periods }: ApiAlert, start: number, end: number) =>
+  !periods?.length || periods.some((p) =>
+    (!p.start || Date.parse(p.start) <= end) && (!p.end || Date.parse(p.end) >= start))
+
 function alertTitles(leg: ApiLeg) {
   const start = Date.parse(leg.startTime)
   const end = Date.parse(leg.endTime)
   const titles = (leg.alerts ?? [])
-    .filter(({ impactPeriod: periods }) => !periods?.length || periods.some((p) =>
-      (!p.start || Date.parse(p.start) <= end) && (!p.end || Date.parse(p.end) >= start)))
+    .filter((alert) => appliesDuring(alert, start, end))
     .map((alert) => alert.headerText?.trim())
   return [...new Set(titles.filter((title) => title !== undefined && title !== ''))] as string[]
 }
@@ -135,7 +138,7 @@ const METERS_PER_DEGREE = 111_320
 const PARIS_LATITUDE = 48.85
 
 /** Accurate enough across Île-de-France. */
-function metersBetween([lon1, lat1]: Position, [lon2, lat2]: Position) {
+export function metersBetween([lon1, lat1]: Position, [lon2, lat2]: Position) {
   const x = (lon2 - lon1) * Math.cos(PARIS_LATITUDE * Math.PI / 180)
   return Math.hypot(x, lat2 - lat1) * METERS_PER_DEGREE
 }

@@ -88,6 +88,19 @@ export interface Itinerary {
   others?: Departure[]
 }
 
+export interface Notice {
+  title: string
+  /** HTML, as the operator wrote it. */
+  text: string
+  level: 'disrupted' | 'adapted' | 'upcoming'
+}
+
+export interface Traffic {
+  /** By line id. A line is missing when nothing is known about it. */
+  lines: Record<string, Notice[]>
+  fetchedAt: number
+}
+
 /** The parts of the MOTIS API responses the app reads. */
 export interface ApiStop {
   name: string
@@ -101,6 +114,8 @@ export interface ApiStop {
 
 export interface ApiAlert {
   headerText?: string
+  descriptionText?: string
+  effect?: string
   impactPeriod?: { start?: string, end?: string }[]
 }
 
@@ -138,6 +153,12 @@ export interface ApiItinerary {
   endTime: string
   duration: number
   legs: ApiLeg[]
+}
+
+export interface ApiStopTime {
+  routeId?: string
+  routeShortName?: string
+  place: { alerts?: ApiAlert[] }
 }
 
 export interface ApiPlan {

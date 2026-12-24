@@ -5,7 +5,9 @@ import { legPath, lineScene, tripScene, type LineFile, type Position, type Scene
 import { fetchPlan } from './idfm.ts'
 import { duration, isWalk, lineOf, plural, rides, time } from './lib.ts'
 import type { MapHandle } from './map.ts'
-import type { Itinerary, Line, Trip } from './types.ts'
+import { noticesView } from './traffic-view.ts'
+import { fetchNotices } from './traffic.ts'
+import type { Itinerary, Line, Notice, Trip } from './types.ts'
 
 interface Step {
   label: string | HTMLElement
@@ -49,7 +51,7 @@ function showSections({ stations, sections }: LineFile, line: Line, everything: 
   const whole: HTMLElement = h('button', {
     type: 'button', class: 'link', onclick: () => { frame(whole, everything) },
   }, 'Voir toute la ligne')
-  list.replaceChildren(whole, ...sections.flatMap(({ title, stops, junctions }) => [
+  list.replaceChildren(h('div', { id: 'map-traffic' }), whole, ...sections.flatMap(({ title, stops, junctions }) => [
     h('h3', {}, title),
     h('ol', {}, stops.map((index) => {
       const { name, position } = stations[index]!
@@ -117,7 +119,19 @@ function stopWord(kind: string) {
   return kind === 'RER' || kind === 'Train' ? 'gare' : 'arrêt'
 }
 
-export async function openLineMap(line: Line) {
+async function showNotices(line: Line, plan: LineFile, known: Notice[] | undefined, token: number) {
+  const box = $('map-traffic')
+  box.replaceChildren(h('p', { class: 'quiet' }, 'Trafic : relevé en cours…'))
+  try {
+    const notices = known ?? await fetchNotices(line, plan)
+    if (token === opening) box.replaceChildren(...noticesView(notices))
+  } catch (error) {
+    console.error(error)
+    if (token === opening) box.replaceChildren(h('p', { class: 'quiet' }, 'L’info trafic ne répond pas.'))
+  }
+}
+
+export async function openLineMap(line: Line, notices?: Notice[]) {
   const token = begin()
   describe(`${line.kind} ${line.name}`, '')
   try {
@@ -126,6 +140,7 @@ export async function openLineMap(line: Line) {
     const scene = lineScene(line, plan.paths, plan)
     describe(`${line.kind} ${line.name}`, plural(plan.stations.length, stopWord(line.kind)))
     showSections(plan, line, scene.positions)
+    void showNotices(line, plan, notices, token)
     await drawScene(scene, token)
   } catch (error) {
     console.error(error)

@@ -1,5 +1,5 @@
 import type { Feature, FeatureCollection, LineString, MultiLineString, Point } from 'geojson'
-import { isSameStation, isWalk, time } from './lib.ts'
+import { isSameStation, isWalk, metersBetween, time } from './lib.ts'
 import type { Section } from './sections.ts'
 import type { Itinerary, Leg, Line, Stop, Trip } from './types.ts'
 
@@ -107,6 +107,34 @@ export function mergeStops(stops: Station[]) {
     stationOf.set(stop, known === -1 ? stations.push(stop) - 1 : known)
   }
   return { stations, stationOf }
+}
+
+export const HUB_METERS = 300
+const HUB_MARGIN_METERS = 50
+const REGULAR_SHARE = 0.25
+
+export interface ServedStation { position: Position, trips: number }
+
+/** The fewest stations that see every line regularly, to ask for the state of the whole network. */
+export function pickHubs(lines: ServedStation[][]): Position[] {
+  const regular = lines.map((stations) => {
+    const most = Math.max(...stations.map(({ trips }) => trips))
+    return stations.filter(({ trips }) => trips >= most * REGULAR_SHARE).map(({ position }) => position)
+  })
+  const candidates = regular.flat().map((position) => ({
+    position,
+    seen: regular.flatMap((stations, line) =>
+      (stations.some((station) => metersBetween(station, position) < HUB_METERS - HUB_MARGIN_METERS) ? [line] : [])),
+  }))
+  const left = new Set(regular.keys())
+  const hubs: Position[] = []
+  while (left.size) {
+    const count = ({ seen }: { seen: number[] }) => seen.filter((line) => left.has(line)).length
+    const best = candidates.reduce((a, b) => (count(b) > count(a) ? b : a))
+    hubs.push(best.position)
+    best.seen.forEach((line) => left.delete(line))
+  }
+  return hubs
 }
 
 export function lineScene({ color }: Line, paths: Position[][], { stations, sections }: LineFile): Scene {

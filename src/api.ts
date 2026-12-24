@@ -1,5 +1,6 @@
+import { HUB_METERS, type Position } from './geo.ts'
 import { isRide, keyOf, slim } from './lib.ts'
-import type { ApiItinerary, ApiMatch, ApiPlan, FoundPlace, Itinerary } from './types.ts'
+import type { ApiItinerary, ApiMatch, ApiPlan, ApiStopTime, FoundPlace, Itinerary } from './types.ts'
 
 const API = 'https://api.transitous.org/api'
 const PARIS = '48.8566,2.3522'
@@ -7,6 +8,9 @@ const WINDOW_SECONDS = 2 * 3600
 const SHAPES_WINDOW_SECONDS = 15 * 60
 const SHAPES_TIMEOUT_MS = 4000
 const MAX_ALTERNATIVES = 10
+const DEPARTURES_WINDOW_SECONDS = 30 * 60
+const FEWEST_DEPARTURES = 40
+const DEPARTURES_TIMEOUT_MS = 10_000
 
 export interface TripQuery {
   from: string
@@ -103,4 +107,17 @@ export async function withShapes(itinerary: Itinerary, query: TripQuery): Promis
     }
   }
   return itinerary
+}
+
+/** The next half hour around a point, or more when few vehicles run. */
+export async function departuresNear([lon, lat]: Position, modes?: string): Promise<ApiStopTime[]> {
+  const { stopTimes } = await get<{ stopTimes: ApiStopTime[] }>('/v6/stoptimes', {
+    center: `${lat},${lon}`,
+    radius: String(HUB_METERS),
+    n: String(FEWEST_DEPARTURES),
+    window: String(DEPARTURES_WINDOW_SECONDS),
+    language: 'fr',
+    ...(modes && { mode: modes }),
+  }, AbortSignal.timeout(DEPARTURES_TIMEOUT_MS))
+  return stopTimes
 }
