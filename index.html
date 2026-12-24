@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.transitous.org; object-src 'none'; base-uri 'none'">
+  <title>On y va</title>
+  <meta name="description" content="Tous les trains et bus vers ma destination, d'un coup d'œil.">
+  <meta name="theme-color" content="#10245c">
+  <meta name="apple-mobile-web-app-title" content="On y va">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1 class="sr">On y va</h1>
+    <form id="trip" autocomplete="off">
+      <div class="fields">
+        <label><span>De</span><input id="from" type="search" enterkeyhint="search" autocorrect="off" spellcheck="false" placeholder="D'où pars-tu ?"></label>
+        <label><span>À</span><input id="to" type="search" enterkeyhint="search" autocorrect="off" spellcheck="false" placeholder="Où vas-tu ?"></label>
+      </div>
+      <button type="button" id="swap" aria-label="Inverser le départ et l'arrivée">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v15m0 0-4-4m4 4 4-4M16 20V5m0 0-4 4m4-4 4 4"/></svg>
+      </button>
+    </form>
+    <nav id="when" hidden aria-label="Jour et moment du départ">
+      <div id="days" class="strip"></div>
+      <div id="moments" class="strip"></div>
+    </nav>
+  </header>
+  <main id="content"></main>
+  <footer>
+    Horaires : <a href="https://transitous.org/sources/">Transitous et ses sources</a>, dont Île-de-France Mobilités.
+    Lieux : <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>.
+    <a href="https://github.com/faroke/onyva">Code source et contact</a>
+  </footer>
+  <p id="live" class="sr" role="status"></p>
+</body>
+</html>
