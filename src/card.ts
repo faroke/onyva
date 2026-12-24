@@ -7,6 +7,8 @@ interface CardOptions {
   destination: string
   open: Set<string>
   others: Departure[]
+  /** False when the journey does not start from where the user is. */
+  countdown?: boolean
   onMap: (itinerary: Itinerary) => void
   onLine: (line: Line) => void
 }
@@ -149,7 +151,7 @@ export function card(itinerary: Itinerary, options: CardOptions) {
           : rideDetail(leg, options))),
         isWalk(itinerary.legs.at(-1)!) && h('li', { class: 'walk' },
           h('span', { class: 'at' }, time(itinerary.endTime)), h('p', {}, h('strong', {}, destination)))))), key, open)
-  if (!cancelled) {
+  if (!cancelled && options.countdown !== false) {
     const tick = () => {
       until.textContent = countdown(itinerary)
       node.classList.toggle('gone', until.textContent === 'Parti')

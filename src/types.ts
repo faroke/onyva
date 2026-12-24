@@ -161,9 +161,17 @@ export interface ApiStopTime {
   place: { alerts?: ApiAlert[] }
 }
 
+export interface ApiReachable {
+  one: ApiStop
+  /** Durations are in minutes. */
+  all: { place: ApiStop & { modes?: string[] }, duration: number }[]
+}
+
 export interface ApiPlan {
+  from: ApiStop
+  to: ApiStop
   itineraries: ApiItinerary[]
-  direct?: { duration: number }[]
+  direct?: ApiItinerary[]
   previousPageCursor?: string
   nextPageCursor?: string
 }

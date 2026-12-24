@@ -23,6 +23,7 @@ chaque lundi pour mettre à jour les fiches des lignes.
 | `idfm.ts` | liste et tracés des lignes (données ouvertes d'Île-de-France Mobilités) |
 | `sections.ts` | gares d'une ligne dans l'ordre, tronc principal puis branches, d'après les trajets réels |
 | `traffic.ts`, `traffic-view.ts` | état du trafic, d'après les messages d'Île-de-France Mobilités relayés par Transitous |
+| `drop.ts`, `drop-view.ts` | « Où me déposer ? » : les gares près de la route d'un conducteur |
 | `store.ts` | favoris, trajets récents, horaires gardés hors connexion (sur l'appareil) |
 | `app.ts`, `card.ts` | état et affichage |
 | `map-dialog.ts`, `map.ts` | carte, chargée seulement à son ouverture |
@@ -35,6 +36,10 @@ chaque lundi pour mettre à jour les fiches des lignes.
 - Les horaires « Maintenant » se mettent à jour chaque minute tant que l'app est à l'écran.
 - L'état du trafic interroge les quelques gares qui voient passer toutes les lignes (`public/lines/hubs.json`), au plus
   toutes les 10 minutes et seulement quand sa vue est ouverte. « Perturbé » se déduit des mots du message, car l'API donne le même effet à tous.
+- « Où me déposer ? » compare les gares à moins de 3 km de la route et de 10 minutes de détour. Une gare n'est montrée que
+  si elle fait gagner 3 minutes sur le trajet sans voiture, et si elle fait mieux que les autres : arrivée plus tôt,
+  détour plus court, ou marge qui vaut le temps perdu. Il faut au moins 5 minutes entre la dépose et le départ, car les temps de voiture ignorent les bouchons.
+  Le détour est calculé aussi vers l'arrêt de bus voisin, pour ne pas « déposer » sur l'autoroute qui longe la gare.
 - Les infos trafic ne s'affichent que si elles s'appliquent à l'heure du trajet.
 
 ## Conditions de Transitous

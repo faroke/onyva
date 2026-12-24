@@ -1,4 +1,4 @@
-import type { Itinerary, Line, Traffic, Trip } from './types.ts'
+import type { Itinerary, Line, Place, Traffic, Trip } from './types.ts'
 
 interface Saved {
   itineraries: Itinerary[]
@@ -28,6 +28,7 @@ function write(key: string, value: unknown) {
 
 const MAX_RECENT = 6
 const MAX_OFFLINE = 8
+const MAX_DRIVERS = 4
 
 const tripKey = ({ from, to }: Trip) => `${from.place}>${to.place}`
 
@@ -43,6 +44,11 @@ export function toggleFavorite(trip: Trip) {
 export function remember(trip: Trip) {
   write('recents', [trip, ...recents().filter((t) => tripKey(t) !== tripKey(trip))].slice(0, MAX_RECENT))
 }
+
+/** Where drivers went, to suggest it next time. */
+export const driverPlaces = () => read<Place[]>('drivers', [])
+export const rememberDriver = (place: Place) =>
+  write('drivers', [place, ...driverPlaces().filter((p) => p.place !== place.place)].slice(0, MAX_DRIVERS))
 
 export const loadLines = () => read<SavedLines | null>('lines', null)
 export const saveLines = (lines: SavedLines) => write('lines', lines)

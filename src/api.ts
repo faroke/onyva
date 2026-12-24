@@ -1,6 +1,8 @@
-import { HUB_METERS, type Position } from './geo.ts'
-import { isRide, keyOf, slim } from './lib.ts'
-import type { ApiItinerary, ApiMatch, ApiPlan, ApiStopTime, FoundPlace, Itinerary } from './types.ts'
+import { decodeShape, HUB_METERS, type Position } from './geo.ts'
+import { isRide, keyOf, rides, slim } from './lib.ts'
+import type {
+  ApiItinerary, ApiMatch, ApiPlan, ApiReachable, ApiStop, ApiStopTime, FoundPlace, Itinerary,
+} from './types.ts'
 
 const API = 'https://api.transitous.org/api'
 const PARIS = '48.8566,2.3522'
@@ -11,6 +13,10 @@ const MAX_ALTERNATIVES = 10
 const DEPARTURES_WINDOW_SECONDS = 30 * 60
 const FEWEST_DEPARTURES = 40
 const DEPARTURES_TIMEOUT_MS = 10_000
+const MAX_DRIVE_SECONDS = 2 * 3600
+const MAX_ONWARD_MINUTES = 90
+const ROAD_METERS = 250
+const STATION_MODES = ['REGIONAL_RAIL', 'REGIONAL_FAST_RAIL', 'SUBURBAN', 'SUBWAY', 'TRAM']
 
 export interface TripQuery {
   from: string
@@ -120,4 +126,67 @@ export async function departuresNear([lon, lat]: Position, modes?: string): Prom
     ...(modes && { mode: modes }),
   }, AbortSignal.timeout(DEPARTURES_TIMEOUT_MS))
   return stopTimes
+}
+
+const positionOf = ({ lat, lon }: ApiStop): Position => [lon, lat]
+
+export interface Onward {
+  arrival: number
+  /** Null when walking is faster. */
+  itinerary: Itinerary | null
+  walk: number
+}
+
+/** The journey that arrives first, leaving as late as possible. */
+export async function firstArrival(from: string, to: string, start: number, signal: AbortSignal): Promise<Onward | null> {
+  const query = { from, to, time: new Date(start).toISOString(), directOnly: false }
+  const plan = await planTrips(query, { numItineraries: '3', detailedLegs: 'false' }, signal)
+  const [best] = plan.itineraries.map(slim)
+    .filter((itinerary) => rides(itinerary).length > 0 && !rides(itinerary).some(({ cancelled }) => cancelled))
+    .sort((a, b) => Date.parse(a.endTime) - Date.parse(b.endTime) || Date.parse(b.startTime) - Date.parse(a.startTime))
+  const arrival = best ? Date.parse(best.endTime) : Infinity
+  const walk = plan.direct?.[0]?.duration
+  if (walk !== undefined && start + walk * 1000 <= arrival) return { arrival: start + walk * 1000, itinerary: null, walk }
+  return best ? { arrival, itinerary: best, walk: 0 } : null
+}
+
+/** The road by car, without traffic jams. */
+export async function driveBetween(from: string, to: string, signal: AbortSignal) {
+  const plan = await get<ApiPlan>('/v6/plan', {
+    fromPlace: from, toPlace: to, directModes: 'CAR', transitModes: '', maxDirectTime: String(MAX_DRIVE_SECONDS),
+  }, signal)
+  const drive = plan.direct?.[0]
+  if (!drive) throw new Error('Aucune route')
+  return {
+    seconds: drive.duration,
+    path: drive.legs.flatMap((leg) => (leg.legGeometry ? decodeShape(leg.legGeometry.points) : [])),
+    from: positionOf(plan.from),
+    to: positionOf(plan.to),
+  }
+}
+
+export interface NearbyStop { name: string, position: Position, seconds: number }
+
+/** Every station from which the place can be reached by the given time, and the bus stops, which show where cars can stop. */
+export async function stopsToward(place: string, arriveBy: number, signal: AbortSignal) {
+  const { one, all } = await get<ApiReachable>('/v6/one-to-all', {
+    one: place, time: new Date(arriveBy).toISOString(), arriveBy: 'true', maxTravelTime: String(MAX_ONWARD_MINUTES),
+  }, signal)
+  const stops = all
+    .filter(({ place: { modes } }) => modes?.some((mode) => STATION_MODES.includes(mode)))
+    .map(({ place: stop, duration }): NearbyStop => ({ name: stop.name, position: positionOf(stop), seconds: duration * 60 }))
+  const busStops = all.filter(({ place: { modes } }) => modes?.every((mode) => mode === 'BUS')).map(({ place: stop }) => positionOf(stop))
+  return { position: positionOf(one), stops, busStops }
+}
+
+/** Seconds by car between one place and each of the others. A high limit makes the API much slower. */
+export async function drivingTimes(
+  one: Position, many: Position[], limit: number, toOne: boolean, signal: AbortSignal,
+) {
+  const write = ([lon, lat]: Position) => `${lat};${lon}`
+  const found = await get<{ duration?: number }[]>('/v1/one-to-many', {
+    one: write(one), many: many.map(write).join(','), mode: 'CAR', arriveBy: String(toOne),
+    max: String(Math.ceil(limit)), maxMatchingDistance: String(ROAD_METERS),
+  }, signal)
+  return found.map(({ duration }) => duration)
 }

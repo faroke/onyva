@@ -5,17 +5,19 @@ import { $, h } from './dom.ts'
 import {
   addDays, assignOthers, dayKey, dayLabel, duration, hour, keyOf, merge, modeName, parisToDate, refreshed, rides, simplify, time,
 } from './lib.ts'
+import { dropsView } from './drop-view.ts'
+import { findDrops, type DropResult } from './drop.ts'
 import { fetchLines } from './idfm.ts'
 import { closeMap, isMapOpen, openLineMap, openTripMap } from './map-dialog.ts'
 import {
-  favorites, isFavorite, loadLines, loadOffline, loadTraffic, recents, remember, savedJourneys, saveLines, saveOffline, saveTraffic,
-  toggleFavorite,
+  driverPlaces, favorites, isFavorite, loadLines, loadOffline, loadTraffic, recents, remember, rememberDriver, savedJourneys,
+  saveLines, saveOffline, saveTraffic, toggleFavorite,
 } from './store.ts'
 import { trafficView } from './traffic-view.ts'
 import { fetchTraffic } from './traffic.ts'
 import type { FoundPlace, Itinerary, Line, Place, Trip } from './types.ts'
 
-type Field = 'from' | 'to'
+type Field = 'from' | 'to' | 'driver'
 type Direction = 'earlier' | 'later'
 
 interface LiveResults extends TripPage {
@@ -31,9 +33,27 @@ interface SavedResults {
   fetchedAt: number
 }
 
+interface DropResults extends DropResult {
+  from: string
+  to: string
+  fetchedAt: number
+}
+
+/** Where each page of the browser history was. */
+interface Page {
+  trip?: Trip
+  drop?: Pick<State, 'from' | 'to' | 'driver'>
+  traffic?: boolean
+  map?: boolean
+}
+
 interface State {
   from: Place
   to: Place | null
+  /** Looking for a stop where the driver could drop the user off. */
+  onDrop: boolean
+  driver: Place | null
+  drops: DropResults | null
   day: string
   moment: string
   directOnly: boolean
@@ -54,6 +74,7 @@ const NOW = 'now'
 const STALE_MS = 60_000
 const TRAFFIC_STALE_MS = 10 * 60_000
 const TRAFFIC_TOO_OLD_MS = 60 * 60_000
+const DROPS_TIMEOUT_MS = 30_000
 const DAYS_AHEAD = 14
 const LINES_STALE_MS = 7 * 24 * 3600_000
 const LINE_KINDS = ['RER', 'Métro', 'Train', 'Tram', 'Navette']
@@ -63,11 +84,14 @@ const MOMENTS = [
 ] as const
 
 const content = $('content')
-const inputs = { from: $<HTMLInputElement>('from'), to: $<HTMLInputElement>('to') }
+const FIELDS = ['from', 'to', 'driver'] as const
+const inputs = {
+  from: $<HTMLInputElement>('from'), to: $<HTMLInputElement>('to'), driver: $<HTMLInputElement>('driver'),
+}
 const openCards = new Set<string>()
 
 const state: State = {
-  from: HERE, to: null, day: dayKey(Date.now()), moment: NOW, directOnly: false,
+  from: HERE, to: null, onDrop: false, driver: null, drops: null, day: dayKey(Date.now()), moment: NOW, directOnly: false,
   editing: null, onTraffic: false, suggestions: [], suggestError: false, position: null,
   results: null, loading: null, error: null,
 }
@@ -77,6 +101,7 @@ let suggestTimer: number | undefined
 let refreshedAt = 0
 const trafficState = { loading: false, failed: false, triedAt: 0 }
 
+const page = () => (history.state ?? {}) as Page
 const currentTrip = (): Trip | null => state.to && { from: state.from, to: state.to }
 const cityOf = (place: Place) => (place.city && place.city !== place.name ? place.city : '')
 
@@ -100,9 +125,8 @@ async function resolvePlace({ place }: Place) {
 
 function edit(field: Field) {
   if (state.editing === field) return
-  const other = field === 'from' ? 'to' : 'from'
   Object.assign(state, { editing: field, suggestions: [], suggestError: false })
-  inputs[other].value = state[other]?.name ?? ''
+  for (const other of FIELDS) if (other !== field) inputs[other].value = state[other]?.name ?? ''
   inputs[field].select()
   render()
 }
@@ -111,8 +135,7 @@ function stopEditing() {
   clearTimeout(suggestTimer)
   suggestRequest?.abort()
   state.editing = null
-  inputs.from.value = state.from.name
-  inputs.to.value = state.to?.name ?? ''
+  for (const field of FIELDS) inputs[field].value = state[field]?.name ?? ''
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   render()
 }
@@ -121,8 +144,9 @@ function choose({ name, city, place }: Place) {
   if (!state.editing) return
   state[state.editing] = { name, city, place }
   stopEditing()
-  if (state.to) startTrip()
-  else inputs.to.focus()
+  if (!state.to) inputs.to.focus()
+  else if (state.onDrop) startDrop()
+  else startTrip()
 }
 
 function suggest(field: Field) {
@@ -160,25 +184,27 @@ function openTrip({ from, to }: Trip) {
 function startTrip() {
   const trip = currentTrip()
   if (!trip) return
-  if (history.state?.trip) history.replaceState({ trip: true }, '')
-  else history.pushState({ trip: true }, '')
+  if (page().trip) history.replaceState({ trip }, '')
+  else history.pushState({ trip }, '')
   remember(trip)
-  Object.assign(state, { day: dayKey(Date.now()), moment: NOW, onTraffic: false })
+  Object.assign(state, { day: dayKey(Date.now()), moment: NOW, onTraffic: false, onDrop: false })
   void search()
 }
 
 function goHome() {
   searchRequest?.abort()
-  const onTraffic = Boolean(history.state?.traffic)
-  Object.assign(state, { to: null, results: null, error: null, loading: null, onTraffic })
+  const onTraffic = Boolean(page().traffic)
+  Object.assign(state, { to: null, onDrop: false, driver: null, results: null, error: null, loading: null, onTraffic })
   stopEditing()
   refreshTrafficIfStale()
 }
 
+const departure = () => (state.moment === NOW ? new Date() : parisToDate(state.day, state.moment))
+
 async function fetchTrips(trip: Trip, signal: AbortSignal): Promise<LiveResults> {
   const isNow = state.moment === NOW
   const { directOnly } = state
-  const time = (isNow ? new Date() : parisToDate(state.day, state.moment)).toISOString()
+  const time = departure().toISOString()
   const query: TripQuery = { from: await resolvePlace(trip.from), to: await resolvePlace(trip.to), directOnly, time }
   const page = await searchTrips(query, signal)
   const fetchedAt = Date.now()
@@ -210,6 +236,59 @@ async function search() {
   render()
 }
 
+function openDrop() {
+  searchRequest?.abort()
+  Object.assign(state, { onDrop: true, drops: null, results: null, error: null, loading: null, day: dayKey(Date.now()), moment: NOW })
+  const { from, to, driver } = state
+  history.pushState({ drop: { from, to, driver } }, '')
+  stopEditing()
+  scrollTo(0, 0)
+  inputs[to ? 'driver' : 'to'].focus()
+}
+
+function startDrop() {
+  const { from, to, driver } = state
+  history.replaceState({ drop: { from, to, driver } }, '')
+  if (!driver) {
+    inputs.driver.focus()
+    return
+  }
+  rememberDriver(driver)
+  void searchDrops()
+}
+
+async function searchDrops() {
+  const { from, to, driver } = state
+  if (!to || !driver) return
+  searchRequest?.abort()
+  const request = searchRequest = new AbortController()
+  Object.assign(state, { drops: null, error: null, loading: 'all' })
+  render()
+  try {
+    const query = {
+      from: await resolvePlace(from), to: await resolvePlace(to), driver: await resolvePlace(driver),
+      toName: to.name, driverName: driver.name, time: departure().getTime(),
+    }
+    const show = (result: DropResult) => {
+      if (request.signal.aborted) return
+      state.drops = { ...result, from: query.from, to: query.to, fetchedAt: Date.now() }
+      if (!state.editing && !isMapOpen()) render()
+    }
+    const result = await findDrops(query, AbortSignal.any([request.signal, AbortSignal.timeout(DROPS_TIMEOUT_MS)]), show)
+    if (request.signal.aborted) return
+    show(result)
+    $('live').textContent = `${result.drops.length} arrêts trouvés`
+  } catch (error) {
+    if (request.signal.aborted) return
+    console.error(error)
+    state.error = error instanceof PositionError && navigator.onLine ? 'position' : 'network'
+  }
+  state.loading = null
+  if (!state.editing && !isMapOpen()) render()
+}
+
+const searchAgain = () => { void (state.onDrop ? searchDrops() : search()) }
+
 /** Updates the times in place, without clearing the screen. */
 async function refresh() {
   const trip = currentTrip()
@@ -238,7 +317,7 @@ async function refresh() {
 
 function refreshIfStale() {
   const { results } = state
-  if (document.hidden || !results || state.editing || state.loading || state.moment !== NOW || isMapOpen()) return
+  if (document.hidden || state.onDrop || !results || state.editing || state.loading || state.moment !== NOW || isMapOpen()) return
   if (Date.now() - Math.max(results.fetchedAt, refreshedAt) > STALE_MS) void refresh()
 }
 
@@ -272,7 +351,7 @@ function row(title: string, detail: string, onclick: () => void) {
 }
 
 function knownPlaces() {
-  const places = [...favorites(), ...recents()].flatMap((trip) => [trip.to, trip.from])
+  const places = [...favorites(), ...recents()].flatMap((trip) => [trip.to, trip.from]).concat(driverPlaces())
   return [...new Map(places.filter(({ place }) => place !== HERE.place).map((place) => [place.place, place])).values()]
 }
 
@@ -286,12 +365,12 @@ function suggestionsView(field: Field) {
       return row(place.name, [cityOf(place), kind].filter(Boolean).join(' · '), () => choose(place))
     })
     : [
-      row(HERE.name, 'Utiliser la position du téléphone', () => choose(HERE)),
+      field !== 'driver' && row(HERE.name, 'Utiliser la position du téléphone', () => choose(HERE)),
       ...knownPlaces().map((place) => row(place.name, cityOf(place), () => choose(place))),
     ]
   return [
     h('div', { class: 'bar' },
-      h('h2', {}, field === 'from' ? 'Départ' : 'Arrivée'),
+      h('h2', {}, { from: 'Départ', to: 'Arrivée', driver: 'Destination du conducteur' }[field]),
       h('button', { type: 'button', class: 'link', onclick: stopEditing }, 'Annuler')),
     state.suggestError
       && h('p', { class: 'note' }, 'La recherche de lieux ne répond pas. Vérifie ta connexion et réessaie.'),
@@ -312,7 +391,9 @@ function homeView() {
     isNew && h('p', { class: 'empty' }, 'Indique où tu vas : tous les départs à venir s’affichent, les uns après les autres.'),
     tripList('Favoris', favorites()),
     tripList('Trajets récents', others),
-    h('ul', { class: 'rows entry' }, row('État du trafic', 'Tes lignes et les perturbations en cours', openTraffic)),
+    h('ul', { class: 'rows entry' },
+      row('Où me déposer ?', 'En voiture avec quelqu’un : le meilleur arrêt près de sa route', openDrop),
+      row('État du trafic', 'Tes lignes et les perturbations en cours', openTraffic)),
     linesView(),
   ]
 }
@@ -382,7 +463,7 @@ async function refreshLines() {
 }
 
 function showLine(line: Line) {
-  history.pushState({ ...history.state, map: true }, '')
+  history.pushState({ ...page(), map: true }, '')
   const traffic = loadTraffic()
   const isFresh = traffic && Date.now() - traffic.fetchedAt < TRAFFIC_STALE_MS
   void openLineMap(line, isFresh ? traffic.lines[line.id] : undefined)
@@ -391,8 +472,15 @@ function showLine(line: Line) {
 function showOnMap(itinerary: Itinerary) {
   const trip = currentTrip()
   if (!trip) return
-  history.pushState({ trip: true, map: true }, '')
+  history.pushState({ ...page(), map: true }, '')
   void openTripMap(itinerary, trip, state.results?.offline === false ? state.results.query : null)
+}
+
+function showDropOnMap(itinerary: Itinerary, from: Place) {
+  const { to, drops } = state
+  if (!to || !drops) return
+  history.pushState({ ...page(), map: true }, '')
+  void openTripMap(itinerary, { from, to }, { from: from.place, to: drops.to, time: itinerary.startTime, directOnly: false })
 }
 
 function timeline(itineraries: Itinerary[], trip: Trip) {
@@ -418,7 +506,8 @@ function timeline(itineraries: Itinerary[], trip: Trip) {
 }
 
 function errorNote() {
-  const { error, results } = state
+  const { error } = state
+  const results = state.onDrop ? state.drops && { ...state.drops, offline: false } : state.results
   if (error === 'position') {
     return h('div', { class: 'note' },
       h('p', {}, 'Ta position n’est pas disponible. Autorise la localisation, ou choisis un lieu.'),
@@ -434,7 +523,7 @@ function errorNote() {
   }
   return error && h('div', { class: 'note' },
     h('p', {}, 'Les horaires ne répondent pas. Vérifie ta connexion.'),
-    !results && h('button', { type: 'button', class: 'more', onclick: search }, 'Réessayer'))
+    !results && h('button', { type: 'button', class: 'more', onclick: searchAgain }, 'Réessayer'))
 }
 
 function moreButton(direction: Direction, label: string) {
@@ -456,8 +545,9 @@ function resultsView(trip: Trip) {
       results && h('button', { type: 'button', class: 'link', onclick: search },
         `Relevé à ${time(results.fetchedAt)} · Actualiser`)),
     errorNote(),
+    h('button', { type: 'button', class: 'link', onclick: openDrop }, 'En voiture avec quelqu’un ? Trouver où me faire déposer'),
   ]
-  if (loading === 'all') return [...top, ...Array.from({ length: 4 }, () => h('div', { class: 'card ghost' }))]
+  if (loading === 'all') return [...top, ...ghosts()]
   if (!results) return top
 
   const itineraries = simplify(results.itineraries)
@@ -473,14 +563,36 @@ function resultsView(trip: Trip) {
   ]
 }
 
+const ghosts = () => Array.from({ length: 4 }, () => h('div', { class: 'card ghost' }))
+
+function dropPage(): (Node | false | null | '')[] {
+  const { to, driver, drops, loading } = state
+  if (!to || !driver) {
+    return [h('p', { class: 'empty' },
+      'Indique où tu vas et où va le conducteur : l’app cherche la gare près de sa route où te déposer pour arriver plus tôt.')]
+  }
+  return [
+    drops && h('div', { class: 'bar' },
+      h('span', {}),
+      h('button', { type: 'button', class: 'link', onclick: searchDrops }, `Relevé à ${time(drops.fetchedAt)} · Actualiser`)),
+    errorNote() || null,
+    loading && h('p', { class: 'quiet' }, 'Je compare les gares près de sa route…'),
+    ...(loading && !drops ? ghosts() : []),
+    ...(drops && (!loading || drops.drops.length) ? dropsView(drops, {
+      destination: to.name, open: openCards, onMap: showDropOnMap, onLine: showLine,
+      onDepartures: (from) => openTrip({ from, to }),
+    }) : []),
+  ]
+}
+
 function renderWhen() {
   const [when, days, moments] = [$('when'), $('days'), $('moments')]
-  when.hidden = !state.to || state.editing !== null
+  when.hidden = !state.to || state.editing !== null || (state.onDrop && !state.driver)
   if (when.hidden) return
   const today = dayKey(Date.now())
   const chip = (label: string, pressed: boolean, changes: Partial<State>) => h('button', {
     type: 'button', class: 'chip', 'aria-pressed': String(pressed),
-    onclick: () => { Object.assign(state, changes); void search() },
+    onclick: () => { Object.assign(state, changes); searchAgain() },
   }, label)
   const momentFor = (day: string) => {
     if (day === today) return NOW
@@ -490,7 +602,7 @@ function renderWhen() {
   days.replaceChildren(...Array.from({ length: DAYS_AHEAD }, (_, i) => addDays(today, i))
     .map((day) => chip(dayLabel(day, today), day === state.day, { day, moment: momentFor(day) })))
   moments.replaceChildren(
-    chip('Direct', state.directOnly, { directOnly: !state.directOnly }),
+    ...(state.onDrop ? [] : [chip('Direct', state.directOnly, { directOnly: !state.directOnly })]),
     ...(state.day === today ? [chip('Maintenant', state.moment === NOW, { moment: NOW })] : []),
     ...MOMENTS.map(([moment, label]) => chip(label, state.moment === moment, { moment })))
   days.scrollLeft = daysScroll
@@ -499,6 +611,7 @@ function renderWhen() {
 
 function view() {
   if (state.editing) return suggestionsView(state.editing)
+  if (state.onDrop) return dropPage()
   const trip = currentTrip()
   if (trip) return resultsView(trip)
   return state.onTraffic ? trafficPage() : homeView()
@@ -508,12 +621,13 @@ function render() {
   clearCountdowns()
   renderWhen()
   content.replaceChildren(...view().filter((node) => node instanceof Node))
-  $<HTMLButtonElement>('swap').disabled = !state.to
+  $<HTMLButtonElement>('swap').disabled = !state.to || state.onDrop
+  $('driver-field').hidden = !state.onDrop
 }
 
 /* Events */
 
-for (const field of ['from', 'to'] as const) {
+for (const field of FIELDS) {
   inputs[field].addEventListener('focus', () => edit(field))
   inputs[field].addEventListener('input', () => { edit(field); render(); suggest(field) })
   inputs[field].addEventListener('keydown', (event) => { if (event.key === 'Escape') stopEditing() })
@@ -530,7 +644,18 @@ addEventListener('popstate', () => {
   if (isMapOpen()) {
     closeMap()
     render()
-  } else if (!history.state?.trip) goHome()
+    return
+  }
+  const { trip, drop } = page()
+  if (!trip && !drop) {
+    goHome()
+    return
+  }
+  searchRequest?.abort()
+  Object.assign(state, { driver: null, ...trip, ...drop, onDrop: Boolean(drop), error: null, loading: null })
+  stopEditing()
+  // The stops found stay valid for a while, but the results of a trip may be those of another one.
+  if (trip || !state.drops) searchAgain()
 })
 
 setInterval(() => { updateCountdowns(); refreshIfStale(); refreshTrafficIfStale() }, 15_000)
@@ -540,7 +665,7 @@ document.addEventListener('visibilitychange', () => {
   refreshIfStale()
   refreshTrafficIfStale()
 })
-addEventListener('online', () => { if (state.results?.offline) void search() })
+addEventListener('online', () => { if (!state.onDrop && state.results?.offline) void search() })
 
 if (history.state) history.replaceState(null, '')
 inputs.from.value = state.from.name
