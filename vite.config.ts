@@ -4,7 +4,7 @@ import { defineConfig, type Plugin } from 'vite'
 
 const CSP = [
   "default-src 'self'",
-  "connect-src 'self' https://api.transitous.org https://tiles.openfreemap.org",
+  "connect-src 'self' https://api.transitous.org https://tiles.openfreemap.org https://data.iledefrance-mobilites.fr",
   "img-src 'self' data: blob:",
   "worker-src 'self'",
   "object-src 'none'",

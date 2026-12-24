@@ -32,19 +32,21 @@
   <main id="content"></main>
   <footer>
     Horaires : <a href="https://transitous.org/sources/">Transitous et ses sources</a>, dont Île-de-France Mobilités.
+    Plans des lignes : <a href="https://data.iledefrance-mobilites.fr/">Île-de-France Mobilités</a>, licence ODbL.
     Carte : <a href="https://openfreemap.org/">OpenFreeMap</a>.
     Lieux : <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>.
     <a href="https://github.com/faroke/onyva">Code source et contact</a>
   </footer>
   <dialog id="map" aria-labelledby="map-title">
     <div class="map-head">
-      <div><h2 id="map-title"></h2><p id="map-trip"></p></div>
+      <div><h2 id="map-title"></h2><p id="map-detail"></p></div>
       <button type="button" id="map-close" aria-label="Fermer la carte">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </div>
     <div class="map-body"><div id="map-canvas"></div><p id="map-note" class="note" role="status" hidden></p></div>
     <div id="map-steps" class="strip"></div>
+    <div id="map-stations" hidden></div>
   </dialog>
   <p id="live" class="sr" role="status"></p>
 </body>

@@ -9,15 +9,19 @@ horaires et [OpenFreeMap](https://openfreemap.org/) pour le fond de carte, dessi
 
 - `npm run dev` : l'app sur http://localhost:4180
 - `npm test` : tests de la logique
+- `npm run lines` : fiches des lignes (`public/lines/`), tirées des horaires officiels, à lancer une fois avant `dev`
 - `npm run build` : vérification des types et construction dans `dist/`
 
-Un push sur `main` met le site en ligne (`.github/workflows/deploy.yml`), si les tests passent.
+Un push sur `main` met le site en ligne (`.github/workflows/deploy.yml`), si les tests passent. Il se relance
+chaque lundi pour mettre à jour les fiches des lignes.
 
 | Dans `src/` | Rôle |
 |---|---|
 | `lib.ts` | dates à l'heure de Paris, tri et simplification des trajets |
 | `geo.ts` | tracé des trajets et arrêts pour la carte |
 | `api.ts` | recherche de lieux et de trajets |
+| `idfm.ts` | liste et tracés des lignes (données ouvertes d'Île-de-France Mobilités) |
+| `sections.ts` | gares d'une ligne dans l'ordre, tronc principal puis branches, d'après les trajets réels |
 | `store.ts` | favoris, trajets récents, horaires gardés hors connexion (sur l'appareil) |
 | `app.ts`, `card.ts` | état et affichage |
 | `map-dialog.ts`, `map.ts` | carte, chargée seulement à son ouverture |

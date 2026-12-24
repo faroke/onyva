@@ -77,3 +77,14 @@ test('only keeps alerts that apply during the ride', () => {
   const [leg] = slim(itinerary).legs
   assert.deepEqual(leg && 'alerts' in leg && leg.alerts, ['Offre réduite'])
 })
+
+test('recognises Île-de-France Mobilités lines only', () => {
+  const stop = { name: 'A', lat: 48, lon: 2, departure: at('16:27') }
+  const lineId = (routeId: string) => {
+    const leg = { mode: 'BUS', startTime: at('16:27'), endTime: at('17:02'), duration: 60, from: stop, to: stop, routeId }
+    const [ride] = slim({ startTime: at('16:20'), endTime: at('17:02'), duration: 60, legs: [leg] }).legs
+    return ride && 'lineId' in ride ? ride.lineId : null
+  }
+  assert.equal(lineId('fr-reseau-urbain-et-interurbain-dile-de-france-mobilites_IDFM:C01729'), 'C01729')
+  assert.equal(lineId('fr-horaires-sncf_FR:Line::ABC'), undefined)
+})

@@ -1,4 +1,4 @@
-import type { ApiItinerary, ApiLeg, ApiStop, Itinerary, Leg, Ride, Stop, Walk } from './types.ts'
+import type { ApiItinerary, ApiLeg, ApiStop, Itinerary, Leg, Line, Ride, Stop, Walk } from './types.ts'
 
 export const TZ = 'Europe/Paris'
 
@@ -70,7 +70,14 @@ const MODES: Record<string, string> = {
   FERRY: 'Bateau', FUNICULAR: 'Funiculaire', AERIAL_LIFT: 'Téléphérique',
 }
 export const modeName = (mode: string) => MODES[mode] ?? 'Transport'
-export const vehicle = (ride: Ride) => (ride.agency === 'RER' ? 'RER' : modeName(ride.mode))
+
+export const lineOf = (ride: Ride): Line => ({
+  id: ride.lineId ?? '',
+  kind: ride.agency === 'RER' ? 'RER' : modeName(ride.mode),
+  name: ride.line,
+  color: ride.color,
+  textColor: ride.textColor,
+})
 
 const hex = (color?: string) => (color && /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : null)
 
@@ -108,6 +115,7 @@ function slimLeg(leg: ApiLeg): Leg {
     mode: leg.mode,
     ...base,
     tripId: leg.tripId ?? '',
+    lineId: /IDFM:(C\d+)$/.exec(leg.routeId ?? '')?.[1],
     realTime: Boolean(leg.realTime),
     cancelled: Boolean(leg.cancelled || leg.from.cancelled || leg.to.cancelled),
     agency: leg.agencyName,

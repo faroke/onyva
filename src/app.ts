@@ -1,11 +1,14 @@
 import './style.css'
 import { searchPlaces, searchTrips, type TripPage, type TripQuery } from './api.ts'
-import { card, clearCountdowns, updateCountdowns } from './card.ts'
+import { card, clearCountdowns, lineButton, updateCountdowns } from './card.ts'
 import { $, h } from './dom.ts'
 import { addDays, dayKey, dayLabel, duration, hour, merge, modeName, parisToDate, rides, simplify, time } from './lib.ts'
-import { closeMap, isMapOpen, openMap } from './map-dialog.ts'
-import { favorites, isFavorite, loadOffline, recents, remember, saveOffline, toggleFavorite } from './store.ts'
-import type { FoundPlace, Itinerary, Place, Trip } from './types.ts'
+import { fetchLines } from './idfm.ts'
+import { closeMap, isMapOpen, openLineMap, openTripMap } from './map-dialog.ts'
+import {
+  favorites, isFavorite, loadLines, loadOffline, recents, remember, saveLines, saveOffline, toggleFavorite,
+} from './store.ts'
+import type { FoundPlace, Itinerary, Line, Place, Trip } from './types.ts'
 
 type Field = 'from' | 'to'
 type Direction = 'earlier' | 'later'
@@ -44,6 +47,8 @@ const HERE: Place = { name: 'Ma position', place: 'here' }
 const NOW = 'now'
 const STALE_MS = 60_000
 const DAYS_AHEAD = 14
+const LINES_STALE_MS = 7 * 24 * 3600_000
+const LINE_KINDS = ['RER', 'Métro', 'Train', 'Tram', 'Navette']
 const MOMENTS = [
   ['05:00', 'Tôt · 5 h'], ['08:00', 'Matin · 8 h'], ['11:00', 'Midi · 11 h'],
   ['14:00', 'Après-midi · 14 h'], ['17:00', 'Fin de journée · 17 h'], ['20:00', 'Soir · 20 h'],
@@ -254,17 +259,44 @@ function tripList(title: string, trips: Trip[]) {
 
 function homeView() {
   const others = recents().filter((trip) => !isFavorite(trip))
-  if (!favorites().length && !others.length) {
-    return [h('p', { class: 'empty' }, 'Indique où tu vas : tous les départs à venir s’affichent, les uns après les autres.')]
+  const isNew = !favorites().length && !others.length
+  return [
+    isNew && h('p', { class: 'empty' }, 'Indique où tu vas : tous les départs à venir s’affichent, les uns après les autres.'),
+    tripList('Favoris', favorites()),
+    tripList('Trajets récents', others),
+    linesView(),
+  ]
+}
+
+function linesView() {
+  const lines = loadLines()?.lines ?? []
+  return lines.length > 0 && h('section', {},
+    h('h2', {}, 'Plans des lignes'),
+    h('dl', { class: 'plans' }, LINE_KINDS.map((kind) => h('div', {},
+      h('dt', {}, kind),
+      h('dd', {}, lines.filter((line) => line.kind === kind).map((line) => lineButton(line, showLine, true)))))))
+}
+
+async function refreshLines() {
+  if (Date.now() - (loadLines()?.fetchedAt ?? 0) < LINES_STALE_MS) return
+  try {
+    saveLines({ lines: await fetchLines(), fetchedAt: Date.now() })
+    if (!state.to && !state.editing) render()
+  } catch (error) {
+    console.error(error)
   }
-  return [tripList('Favoris', favorites()), tripList('Trajets récents', others)]
+}
+
+function showLine(line: Line) {
+  history.pushState({ ...history.state, map: true }, '')
+  void openLineMap(line)
 }
 
 function showOnMap(itinerary: Itinerary) {
   const trip = currentTrip()
   if (!trip) return
   history.pushState({ trip: true, map: true }, '')
-  void openMap(itinerary, trip)
+  void openTripMap(itinerary, trip)
 }
 
 function timeline(itineraries: Itinerary[], trip: Trip) {
@@ -281,7 +313,7 @@ function timeline(itineraries: Itinerary[], trip: Trip) {
       lastSlot = slot
       lastDay = day
     }
-    nodes.push(card(itinerary, { destination: trip.to.name, open: openCards, onMap: showOnMap }))
+    nodes.push(card(itinerary, { destination: trip.to.name, open: openCards, onMap: showOnMap, onLine: showLine }))
   }
   return nodes
 }
@@ -412,4 +444,5 @@ addEventListener('online', () => { if (state.results?.offline) void search() })
 if (history.state) history.replaceState(null, '')
 inputs.from.value = state.from.name
 render()
+void refreshLines()
 if (import.meta.env.PROD) void navigator.serviceWorker?.register('./sw.js')

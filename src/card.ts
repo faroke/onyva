@@ -1,25 +1,34 @@
 import { h } from './dom.ts'
 import { isMappable } from './geo.ts'
-import { duration, isWalk, keyOf, minutesLate, plural, rides, time, vehicle, walkSeconds } from './lib.ts'
-import type { Itinerary, Leg, Ride } from './types.ts'
+import { duration, isWalk, keyOf, lineOf, minutesLate, plural, rides, time, walkSeconds } from './lib.ts'
+import type { Itinerary, Leg, Line, Ride } from './types.ts'
 
 interface CardOptions {
   destination: string
   open: Set<string>
   onMap: (itinerary: Itinerary) => void
+  onLine: (line: Line) => void
 }
 
 let ticks: (() => void)[] = []
 export const clearCountdowns = () => { ticks = [] }
 export const updateCountdowns = () => ticks.forEach((tick) => tick())
 
-export function badge(ride: Ride) {
-  const node = h('span', { class: 'badge' }, h('small', {}, vehicle(ride)), ride.line)
-  if (ride.color && ride.textColor) {
-    node.style.background = ride.color
-    node.style.color = ride.textColor
+function paint<T extends HTMLElement>(node: T, { color, textColor }: Line) {
+  if (color && textColor) {
+    node.style.background = color
+    node.style.color = textColor
   }
   return node
+}
+
+export const badge = (line: Line) => paint(h('span', { class: 'badge' }, h('small', {}, line.kind), line.name), line)
+
+export function lineButton(line: Line, onLine: (line: Line) => void, short = false) {
+  return paint(h('button', {
+    type: 'button', class: 'badge', 'aria-label': `Plan de la ligne ${line.kind} ${line.name}`,
+    onclick: (event) => { event.preventDefault(); onLine(line) },
+  }, !short && h('small', {}, line.kind), line.name), line)
 }
 
 function clock(actual: string, scheduled?: string) {
@@ -49,7 +58,7 @@ function walkText(leg: Leg, itinerary: Itinerary, destination: string) {
   return `Correspondance à ${leg.to.name}, ${duration(leg.duration)} à pied`
 }
 
-function rideDetail(ride: Ride) {
+function rideDetail(ride: Ride, onLine: CardOptions['onLine']) {
   const direction = ride.terminus || ride.headsign
   const mission = ride.terminus && /^[A-Z]{4}$/.test(ride.headsign ?? '') ? ` (${ride.headsign})` : ''
   const node = h('li', { class: 'ride' },
@@ -57,7 +66,9 @@ function rideDetail(ride: Ride) {
       h('span', { class: 'at' }, clock(ride.startTime, ride.scheduledStartTime)),
       h('strong', {}, ride.from.name),
       ride.from.track && h('span', { class: 'track' }, `Voie ${ride.from.track}`)),
-    h('div', { class: 'through' }, badge(ride),
+    h('div', { class: 'through' },
+      h('div', { class: 'lines' }, badge(lineOf(ride)),
+        ride.lineId && h('button', { type: 'button', class: 'link', onclick: () => onLine(lineOf(ride)) }, 'Voir toute la ligne')),
       direction && h('p', {}, `Direction ${direction}${mission}`),
       h('p', { class: 'quiet' }, `${duration(ride.duration)}, ${ride.realTime ? 'temps réel' : 'horaire théorique'}`),
       ride.stops.length > 0 && h('details', { class: 'stops' },
@@ -72,7 +83,7 @@ function rideDetail(ride: Ride) {
   return node
 }
 
-export function card(itinerary: Itinerary, { destination, open, onMap }: CardOptions) {
+export function card(itinerary: Itinerary, { destination, open, onMap, onLine }: CardOptions) {
   const key = keyOf(itinerary)
   const legs = rides(itinerary)
   const first = legs[0]!
@@ -88,7 +99,8 @@ export function card(itinerary: Itinerary, { destination, open, onMap }: CardOpt
         h('div', { class: 'span', 'aria-hidden': 'true' }),
         h('div', { class: 'end' }, clock(last.endTime, last.scheduledEndTime))),
       h('div', { class: 'ends' }, h('span', {}, first.from.name), h('span', {}, last.to.name)),
-      h('div', { class: 'lines' }, legs.map(badge),
+      h('div', { class: 'lines' },
+        legs.map((leg) => (leg.lineId ? lineButton(lineOf(leg), onLine) : badge(lineOf(leg)))),
         legs.some((leg) => leg.alerts.length) && h('span', { class: 'warn' }, 'Info trafic'), until),
       h('p', { class: 'meta' },
         h('span', {}, `${duration(itinerary.duration)} en tout`),
@@ -100,7 +112,7 @@ export function card(itinerary: Itinerary, { destination, open, onMap }: CardOpt
         itinerary.legs.map((leg) => (isWalk(leg)
           ? h('li', { class: 'walk' }, h('span', { class: 'at' }, time(leg.startTime)),
             h('p', {}, walkText(leg, itinerary, destination)))
-          : rideDetail(leg))),
+          : rideDetail(leg, onLine))),
         isWalk(itinerary.legs.at(-1)!) && h('li', { class: 'walk' },
           h('span', { class: 'at' }, time(itinerary.endTime)), h('p', {}, h('strong', {}, destination))))))
   node.addEventListener('toggle', () => { open[node.open ? 'add' : 'delete'](key) })

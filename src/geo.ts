@@ -1,6 +1,7 @@
-import type { Feature, FeatureCollection, LineString, Point } from 'geojson'
+import type { Feature, FeatureCollection, LineString, MultiLineString, Point } from 'geojson'
 import { isWalk, time } from './lib.ts'
-import type { Itinerary, Leg, Stop, Trip } from './types.ts'
+import type { Section } from './sections.ts'
+import type { Itinerary, Leg, Line, Stop, Trip } from './types.ts'
 
 export type Position = [lon: number, lat: number]
 
@@ -42,9 +43,16 @@ export function legPath(leg: Leg): Position[] {
 export const isMappable = (itinerary: Itinerary) => itinerary.legs.every((leg) => legPath(leg).length > 1)
 
 export interface LineProperties { walk: boolean, color: string | null }
-export interface StopProperties { kind: 'pass' | 'change' | 'end', label: string, color: string | null }
+export interface StopProperties { kind: 'pass' | 'change' | 'end' | 'station' | 'terminus', label: string, color: string | null }
 
-export function tripLines(itinerary: Itinerary): FeatureCollection<LineString, LineProperties> {
+/** What the map draws, for a journey as for a whole line. */
+export interface Scene {
+  lines: FeatureCollection<LineString | MultiLineString, LineProperties>
+  stops: FeatureCollection<Point, StopProperties>
+  positions: Position[]
+}
+
+function tripLines(itinerary: Itinerary): Scene['lines'] {
   return {
     type: 'FeatureCollection',
     features: itinerary.legs.map((leg) => ({
@@ -55,7 +63,7 @@ export function tripLines(itinerary: Itinerary): FeatureCollection<LineString, L
   }
 }
 
-export function tripStops(itinerary: Itinerary, trip: Trip): FeatureCollection<Point, StopProperties> {
+export function tripStops(itinerary: Itinerary, trip: Trip): Scene['stops'] {
   const features: Feature<Point, StopProperties>[] = []
   const add = (stop: Stop, kind: StopProperties['kind'], label: string, color: string | null) => {
     for (const coordinates of positionOf(stop)) {
@@ -73,4 +81,64 @@ export function tripStops(itinerary: Itinerary, trip: Trip): FeatureCollection<P
     add(leg.to, 'change', `${leg.to.name}\n${time(leg.endTime)}`, leg.color)
   })
   return { type: 'FeatureCollection', features }
+}
+
+export const tripScene = (itinerary: Itinerary, trip: Trip): Scene => ({
+  lines: tripLines(itinerary),
+  stops: tripStops(itinerary, trip),
+  positions: itinerary.legs.flatMap(legPath),
+})
+
+export interface Station { name: string, position: Position }
+
+/** What scripts/build-lines.ts writes for each line. Sections refer to stations by index. */
+export interface LineFile {
+  stations: Station[]
+  sections: Section<number>[]
+}
+
+const SAME_STATION_METERS = 300
+const METERS_PER_DEGREE = 111_320
+const PARIS_LATITUDE = 48.85
+
+/** Accurate enough across Île-de-France. */
+function metersBetween([lon1, lat1]: Position, [lon2, lat2]: Position) {
+  const x = (lon2 - lon1) * Math.cos(PARIS_LATITUDE * Math.PI / 180)
+  return Math.hypot(x, lat2 - lat1) * METERS_PER_DEGREE
+}
+
+/** Makes one station out of the platforms or kerbs that share a name, usually one per direction. */
+export function mergeStops(stops: Station[]) {
+  const stations: Station[] = []
+  const stationOf = new Map<Station, number>()
+  for (const stop of new Set(stops)) {
+    const known = stations.findIndex((station) =>
+      station.name === stop.name && metersBetween(station.position, stop.position) < SAME_STATION_METERS)
+    stationOf.set(stop, known === -1 ? stations.push(stop) - 1 : known)
+  }
+  return { stations, stationOf }
+}
+
+export function lineScene({ color }: Line, paths: Position[][], { stations, sections }: LineFile): Scene {
+  const ends = new Set(sections.flatMap(({ stops, junctions }) =>
+    [stops[0], stops.at(-1)].filter((stop) => stop !== undefined && !junctions.includes(stop))))
+  return {
+    lines: {
+      type: 'FeatureCollection',
+      features: [{
+        type: 'Feature',
+        properties: { walk: false, color },
+        geometry: { type: 'MultiLineString', coordinates: paths },
+      }],
+    },
+    stops: {
+      type: 'FeatureCollection',
+      features: stations.map(({ name, position }, index) => ({
+        type: 'Feature',
+        properties: { kind: ends.has(index) ? 'terminus' : 'station', label: name, color },
+        geometry: { type: 'Point', coordinates: position },
+      })),
+    },
+    positions: [...paths.flat(), ...stations.map((station) => station.position)],
+  }
 }

@@ -2,6 +2,8 @@ name: Mise en ligne
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '0 3 * * 1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,6 +26,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - id: week
+        run: echo "key=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: lines
+        uses: actions/cache@v6
+        with:
+          path: public/lines
+          key: lines-${{ steps.week.outputs.key }}-${{ hashFiles('scripts/build-lines.ts', 'src/geo.ts', 'src/sections.ts') }}
+      - if: steps.lines.outputs.cache-hit != 'true'
+        run: npm run lines
       - run: npm run build
       - uses: actions/upload-pages-artifact@v5
         with:

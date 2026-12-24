@@ -16,6 +16,15 @@ export interface Trip {
   to: Place
 }
 
+export interface Line {
+  /** Île-de-France Mobilités id, such as C01729. */
+  id: string
+  kind: string
+  name: string
+  color: string | null
+  textColor: string | null
+}
+
 export interface Stop {
   name: string
   track?: string
@@ -43,6 +52,8 @@ export interface Walk extends BaseLeg {
 export interface Ride extends BaseLeg {
   mode: Exclude<string, 'WALK'>
   tripId: string
+  /** Only for Île-de-France Mobilités lines, and missing on journeys saved by older versions. */
+  lineId?: string
   realTime: boolean
   cancelled: boolean
   agency?: string
@@ -91,6 +102,7 @@ export interface ApiLeg {
   to: ApiStop
   legGeometry?: { points: string }
   tripId?: string
+  routeId?: string
   realTime?: boolean
   cancelled?: boolean
   agencyName?: string

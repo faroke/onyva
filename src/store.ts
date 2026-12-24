@@ -1,7 +1,12 @@
-import type { Itinerary, Trip } from './types.ts'
+import type { Itinerary, Line, Trip } from './types.ts'
 
 interface Saved {
   itineraries: Itinerary[]
+  fetchedAt: number
+}
+
+interface SavedLines {
+  lines: Line[]
   fetchedAt: number
 }
 
@@ -38,6 +43,9 @@ export function toggleFavorite(trip: Trip) {
 export function remember(trip: Trip) {
   write('recents', [trip, ...recents().filter((t) => tripKey(t) !== tripKey(trip))].slice(0, MAX_RECENT))
 }
+
+export const loadLines = () => read<SavedLines | null>('lines', null)
+export const saveLines = (lines: SavedLines) => write('lines', lines)
 
 const offline = () => read<(Saved & { key: string })[]>('offline', [])
 
