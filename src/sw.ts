@@ -6,7 +6,7 @@ const CACHE = `${PREFIX}${__BUILD__}`
 const SLOW_NETWORK_MS = 3000
 
 // Module scripts send an Origin header the precache requests did not have.
-const cached = (request: Request | string) => caches.match(request, { ignoreVary: true })
+const cached = async (request: Request | string) => (await caches.open(CACHE)).match(request, { ignoreVary: true })
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
